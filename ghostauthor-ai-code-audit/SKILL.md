@@ -12,7 +12,7 @@ license: MIT
 metadata:
   author: xiangsir
   tool: ghostauthor
-  version: "1.7.0"
+  version: "1.8.0"
 ---
 
 # AI Code Provenance Audit (ghostauthor)
@@ -79,7 +79,9 @@ Read the report as three layers:
 3. **Findings** — judgments that never change the verdict: `cosigned-unknown`
    (trailer present but no roster rule), `trailer-in-body` (a `Co-Authored-By`
    line in the prose body — ignored by design), `multi-agent-commit`,
-   `trailer-no-email`.
+   `trailer-no-email`, `history-shallow` (the repository is a shallow clone:
+   the ledger covers only the visible slice, so every ratio is computed on
+   that slice — state it when you state the numbers).
 
 ## Step 3 — When the ratio is low, diagnose before you conclude
 

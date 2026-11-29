@@ -9,6 +9,50 @@ The read-side JSON contract is frozen (`schema_version` 1, see
 a rename, deletion or semantic change bumps it. The write path is opt-in and
 additive in every release below — no repository is ever signed by default.
 
+## [1.8.0] — 2026-11-29
+
+**A truncated ledger says so, and a value that is not a SHA never reaches
+git.**
+
+An audit of a shallow clone covers only the truncated history, and the
+ledger used to look exactly like the ledger of the full one — the reader
+had no way to know the floor is artificial. CI checkouts
+(`actions/checkout` defaults to `fetch-depth: 1`) are shallow, which makes
+this the most common way a truncated ledger reaches a reader. And on a
+network-facing surface, a value from outside that begins with `-` used to
+travel into git's argv, where git would read it as an option — not a
+crash, but an answer to a question that was not asked.
+
+### Added
+- **`history-shallow` finding.** A shallow repository's audit now carries
+  a `warn`-level finding after the per-commit findings: the ledger covers
+  only the visible slice, and every ratio is computed on that slice. The
+  shallow state is read from git (`is_shallow` — the `.git/shallow`
+  boundary), never inferred, and the finding is defined ONCE in
+  `gitparse.flag_shallow_history`, appended by every surface that builds
+  an audit report: the CLI `audit` command, the `evidence --bundle`
+  report, the MCP `audit` tool, the web `/api/audit` endpoint and the
+  per-repository portfolio scan. A full history carries no such finding.
+  Additive within the frozen contract: the finding lands in the existing
+  `findings` array, and `schema_version` stays `1`.
+- **`sha-invalid` rejection.** An explicit sha is validated at the one
+  place every explicit sha enters git (`get_commit`): 1–64 hex
+  characters, or the value is refused with its own code before any git
+  command runs — on all three surfaces, with the same code the CLI prints
+  (exit 2 / error string / HTTP 400). A `-`-leading value can therefore no
+  longer be misread as a git option, and a missing or non-repository path
+  is classified `not-a-repo` instead of being relabelled `sha-unknown` —
+  the error is about the path, not the sha.
+
+### Tests
+- 19 new tests: the sha boundary (dash-leading, non-hex, over-length,
+  missing path, unknown-sha control, short-sha round-trip) pinned on every
+  surface, and the shallow rule pinned end-to-end — a `--depth 1` clone of
+  a real fixture carries the finding on the CLI, the MCP tool and the web
+  endpoint (byte-parity with the CLI), and a full history carries none.
+
+376 → 395 tests / verify 28 steps green.
+
 ## [1.7.0] — 2026-11-27
 
 **The same review that found the H1-H4 escapes also found twelve smaller
@@ -754,6 +798,7 @@ First release.
 - **Unborn-HEAD repositories** (everything staged, nothing committed) are
   classified `no-commits`, not a git failure.
 
+[1.8.0]: https://atomgit.com/xiangsir/ghostauthor/releases/tag/v1.8.0
 [1.7.0]: https://atomgit.com/xiangsir/ghostauthor/releases/tag/v1.7.0
 [1.6.2]: https://atomgit.com/xiangsir/ghostauthor/releases/tag/v1.6.2
 [1.6.1]: https://atomgit.com/xiangsir/ghostauthor/releases/tag/v1.6.1

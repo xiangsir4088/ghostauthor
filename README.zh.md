@@ -354,6 +354,7 @@ agent——其中 7 个带公认的 `signing` 身份，所以
 
 - [x] v1.6.2 — **把收口做完**：三个表面现在真正共用 `options.py` 里的同一个 scope 定义。v1.6.0 把规则搬了进去，但只有 web 真的调用它——CLI 与 MCP 各留了一份拷贝，两处注释还都写着「规则住在 options.py」；拷贝恰好一致，所以看不出问题。MCP 的 sha 类型改为检查而不是强转（`[123]` → `bad-shas`，与 web 同码）；`portfolio` 的选项在扫描前校验，不再用一句错的 `portfolio-empty` 盖住真因；名册读不出来是请求错误（`roster-error`，exit 2），不再是 traceback 也不是进程崩溃
 - [x] v1.7.0 — **把剩下的拷贝全部退役**：窗口过滤与其两个错误码收进 `options.apply_window`（engine / coverage / evidence 三面共用）；门禁判定与比例收进 `engine.build_gate` / `engine.compute_ratio`，单仓报告与 portfolio 用同一个数判定——旧的取整拷贝曾在同一边界给出相反结论；`gate.ratio` 改精确浮点（取整是渲染层的事）；`coverage` 的 no-signatures 建议点名名册里真实可签的 agent；finding 规则目录归一到 `models.RULE_INFO`；文档补齐（MCP 第三工具、`scope-invalid`/`roster-invalid` 码、3.11/3.13 矩阵、Python 3.10 下限）。`schema_version` 仍为 `1`
+- [x] v1.8.0 — **被截断的账本自己说出来，不是 SHA 的值到不了 git**：浅克隆仓库的审计带 `history-shallow` finding（warn）——账本只覆盖可见切片；唯一定义、每个表面都加（CLI、bundle、MCP、web、portfolio）；显式 sha 在它进入 git 的唯一入口做校验（1–64 位 hex）——`-` 开头的值不再可能被读成 git 选项（`sha-invalid`），路径不存在是 `not-a-repo`，绝不改头换面成 `sha-unknown`。冻结契约内的加法式改动；`schema_version` 仍为 `1`
 
 ## 免费与商业
 
@@ -374,7 +375,7 @@ CLI 是 MIT，永远都是。对单个仓库而言，它也是完整的产品：
 
 ## 测试
 
-376 个测试钉的是**性质**，不是覆盖率：
+395 个测试钉的是**性质**，不是覆盖率：
 
 - **可复现性** — 同仓库状态 ⇒ 相同报告，与输入顺序无关
 - **trailer 块语义** — 负例：正文里的签名、签名后跟散文、CRLF message、缺邮箱、小写 key、续行
@@ -388,7 +389,7 @@ CLI 是 MIT，永远都是。对单个仓库而言，它也是完整的产品：
 - **写路径** — dry-run 是默认（没有 `--commit` 什么都不落地）；sign → audit round-trip 回同一 agent；第二次 sign 是 no-op；别的 roster agent 的签名被拒绝（`sign-conflict`）；roster 优先序会误归的身份被拒签（`sign-ambiguous`）；每条错误路径 exit 2 且不改任何状态
 - **commit-msg hook** — 真实 `git commit` 触发已装 hook，trailer round-trip 回审计；预签 message 恰好保留一条 trailer（幂等）；冲突的 commit 被**阻止**（非零 commit-msg 退出中止 commit，什么都不落地）；`--no-verify` 绕过且审计显示 unsigned commit；`install-hook` 拒绝外部 `commit-msg`（`hook-exists`）、`uninstall-hook` 拒绝非己 hook（`hook-not-ours`）；生成脚本 pin 自己的解释器、PYTHONPATH 和 roster
 - **roster lint** — 通吃型 `name_patterns` 被告警（`lint-catch-all`）、roster 优先序会误归的签名身份被告警（`lint-overlap`）；告警是建议性的（exit 0、确定性、字节稳定 JSON），坏 roster 仍是硬错误（exit 2）；内置 roster lint 干净
-- **证据（evidence）** — 每个 commit 的 evidence 归因都等于审计桶（同一份代码）；命中的 trailer 指名命中的 roster 选择器（`match_detail` 与 `match` 一致）；JSON 字节稳定；未知 SHA exit 2（`sha-unknown`）；`--bundle` 可复现（同状态 + 同路径 ⇒ 同字节），其 `report.json` 等于审计报告、manifest sha256 与磁盘文件一致、写入已存在目录被拒绝（`bundle-exists`）
+- **证据（evidence）** — 每个 commit 的 evidence 归因都等于审计桶（同一份代码）；命中的 trailer 指名命中的 roster 选择器（`match_detail` 与 `match` 一致）；JSON 字节稳定；未知 SHA exit 2（`sha-unknown`）；非 hex SHA 在 git 运行前被拒（`sha-invalid`）；`--bundle` 可复现（同状态 + 同路径 ⇒ 同字节），其 `report.json` 等于审计报告、manifest sha256 与磁盘文件一致、写入已存在目录被拒绝（`bundle-exists`）
 - **evidence 冻结** — 真实 `evidence --format json` 输出通过 `schema/evidence.schema.json` 校验；bundle 的 `evidence.json` 是同样的字节；删 key、加 key、伪造归因各被按名拒绝
 - **Schema 冻结** — 真实 `render_json` 输出通过 `schema/report.schema.json` 校验；golden snapshot 字节稳定；删/加 key 被按名拒绝
 - **SARIF 映射** — 字节稳定；findings → 带 rule descriptor 的 results；超限门禁是 `error` 级 result
@@ -405,6 +406,7 @@ CLI 是 MIT，永远都是。对单个仓库而言，它也是完整的产品：
 - **没有什么被藏起来** — 没被名册认领的共同作者在**每一个** commit 上都会浮出来，不只出现在整桶都是 `cosigned` 的那些；`trailer-in-body` 这条 finding 引的是那句该被指的散文，而不是跟在它后面的合法 trailer
 - **一个坏请求不会杀死服务** — 一行坏的 JSON-RPC 会得到一个 JSON-RPC 错误响应，MCP server 继续服务；请求体发一半就停会被回应并关掉连接，而不是把一个工作线程永久占住
 - **同一个时间界在哪儿都是同一个意思** — 接受的 ISO 8601 子集由显式解析器钉死，而不是由解释器的 `fromisoformat` 决定——所以同一条界在每个受支持的 Python 上行为一致
+- **浅历史是仓库的事实，不是审计的设置** — 浅克隆的账本在每个表面、在逐 commit findings 之后都带 `history-shallow` finding（warn），与 CLI 字节平价；完整历史不带——下界从 git 读出（`is_shallow`），从不推断；显式 sha 是外部值，在它进入 git 的唯一入口被检查（1–64 位 hex），`-` 开头的值在网络表面不可能被读成 git 选项（`sha-invalid`）
 
 一键跑整个矩阵（roster → 单测 → 3 个确定性 fixture 仓库 → CLI 退出码 →
 真实 MCP `initialize`/`tools/list`/`tools/call` → 渲染 → 时间窗口 →
