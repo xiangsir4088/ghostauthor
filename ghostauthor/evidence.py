@@ -47,8 +47,9 @@ def select_evidence_commits(path, shas: Optional[List[str]] = None,
       so a window selects the same commits here as in the audit.
 
     Raises GitError (not-a-repo / no-commits / sha-unknown / ...) and
-    ValueError (ref-conflict / ref-invalid / window-empty) exactly like the
-    CLI; each caller translates those into its own error code.
+    ValueError (ref-conflict / ref-invalid / sha-invalid / window-empty)
+    exactly like the CLI; each caller translates those into its own
+    error code.
     """
     shas = list(shas) if shas else []
     if shas:

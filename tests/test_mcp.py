@@ -90,6 +90,22 @@ class AuditReportTests(unittest.TestCase):
         self.assertIsNone(error)
         self.assertTrue(json.loads(report)["gate"]["breached"])
 
+    def test_shallow_repo_carries_history_shallow_finding(self):
+        # The MCP surface carries the same history-shallow finding the
+        # CLI and the web surface carry for the same shallow clone —
+        # one shared definition — and the bytes stay CLI-parity.
+        shallow = self.tmp / "shallow"
+        # `file://` URI: git ignores --depth for plain local path clones.
+        subprocess.run(["git", "clone", "-q", "--depth", "1",
+                        self.mixed.resolve().as_uri(), str(shallow)],
+                       check=True, capture_output=True)
+        report, error = _audit_report({"path": str(shallow)})
+        self.assertIsNone(error)
+        payload = json.loads(report)
+        self.assertIn("history-shallow",
+                      [f["rule"] for f in payload["findings"]])
+        self.assertEqual(report, _cli(str(shallow), "--format", "json"))
+
     # ---- repo-level errors: carried in the error string ----
 
     def test_not_a_repo(self):
@@ -216,8 +232,24 @@ class CommitEvidenceTests(unittest.TestCase):
         self.assertIsNone(payload)
         self.assertTrue(error.startswith("sha-unknown:"))
 
+    def test_sha_invalid_dash_leading(self):
+        # A '-'-leading value never reaches git's argv: rejected with its
+        # own code, on every surface, by the one check in get_commit.
+        payload, error = _evidence_report(
+            {"path": str(self.mixed), "shas": ["--all"]})
+        self.assertIsNone(payload)
+        self.assertTrue(error.startswith("sha-invalid:"))
+
     def test_not_a_repo(self):
         payload, error = _evidence_report({"path": str(self.tmp / "nope")})
+        self.assertIsNone(payload)
+        self.assertTrue(error.startswith("not-a-repo:"))
+
+    def test_not_a_repo_with_shas(self):
+        # The error is about the path, not the sha: explicit shas must not
+        # relabel a missing repository as sha-unknown.
+        payload, error = _evidence_report(
+            {"path": str(self.tmp / "nope"), "shas": ["deadbeef"]})
         self.assertIsNone(payload)
         self.assertTrue(error.startswith("not-a-repo:"))
 

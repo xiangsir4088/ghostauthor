@@ -224,6 +224,28 @@ class SurfaceParityTests(unittest.TestCase):
         self.assertIsNone(entry["error"])
         self.assertEqual(entry["ref"], "all")
 
+    def test_web_shallow_repo_carries_history_shallow_finding(self):
+        # The web surface carries the same history-shallow finding the
+        # CLI carries for the same shallow clone — one shared definition
+        # — and serves the CLI's exact bytes.
+        import subprocess
+        shallow = self.tmp / "shallow-web"
+        # `file://` URI: git ignores --depth for plain local path clones.
+        subprocess.run(["git", "clone", "-q", "--depth", "1",
+                        self.mixed.resolve().as_uri(), str(shallow)],
+                       check=True, capture_output=True)
+        rc, cli_out, _ = _cli(str(shallow), "--format", "json")
+        self.assertEqual(rc, 0)
+        st, body = handle_audit({"entries": [{"path": str(shallow)}]})
+        self.assertEqual(st, 200)
+        entry = body["results"][0]
+        self.assertIsNone(entry["error"])
+        self.assertIn("history-shallow",
+                      [f["rule"] for f in json.loads(entry["report"])
+                       ["findings"]])
+        # RAW bytes: the web serves the CLI's exact document.
+        self.assertEqual(entry["report"], cli_out)
+
     def test_mcp_accepts_the_all_synonym(self):
         payload, error = _audit_report({"path": str(self.mixed), "all": True})
         self.assertIsNone(error)
@@ -360,6 +382,17 @@ class OptionTypeTests(unittest.TestCase):
 
         st, body = handle_evidence({"path": str(self.mixed), "ref": 123})
         self.assertEqual((st, body["error"]["code"]), (400, "ref-invalid"))
+
+    def test_sha_invalid_is_a_400(self):
+        # The web surface rejects a non-sha sha with the same code the CLI
+        # reports and the MCP server returns — one boundary, three surfaces.
+        st, body = handle_evidence({"path": str(self.mixed),
+                                    "shas": ["--all"]})
+        self.assertEqual((st, body["error"]["code"]), (400, "sha-invalid"))
+
+        st, body = handle_evidence({"path": str(self.mixed),
+                                    "shas": ["zzz"]})
+        self.assertEqual((st, body["error"]["code"]), (400, "sha-invalid"))
 
     def test_non_path_roster_is_rejected_not_ignored(self):
         st, body = handle_audit({"entries": [{"path": str(self.mixed)}],

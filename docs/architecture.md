@@ -21,7 +21,7 @@ be steered by wording will eventually be steered by wording.
 | `models.py` | data model + bucket constants + shared window-bound parser | any IO, any git call |
 | `options.py` | ONE definition of scope / window / roster / session gap / gate, shared by the CLI, the MCP server and the web transport | any git call, any rendering, any judgement about a commit |
 | `roster.py` | load + validate the declarative agent roster | silently "fixing" bad input |
-| `gitparse.py` | git log extraction (HEAD / all refs / one ref / one sha), trailer-block parsing, `iter_coauthor_lines` (every Co-Authored-By line, wherever it is) | any judgment, any matching |
+| `gitparse.py` | git log extraction (HEAD / all refs / one ref / one sha), trailer-block parsing, `iter_coauthor_lines` (every Co-Authored-By line, wherever it is), `is_shallow` (the `.git/shallow` boundary — read, never inferred) + `flag_shallow_history` (the one definition of the `history-shallow` finding, appended on every report-building surface) | any judgment, any matching |
 | `engine.py` | normalize → match → sessions → aggregate | any rendering, any file IO |
 | `report.py` | render text / json / markdown / sarif | any recomputation |
 | `evidence.py` | per-commit evidence entries + bundle assembly (pure: no IO, no wall clock; consumes `engine.attribute_commit`) | any re-attribution (that is `engine`'s job), any rendering of the frozen report (that is `report.py`'s job) |

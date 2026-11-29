@@ -85,6 +85,50 @@ class EvidenceCliTests(unittest.TestCase):
         self.assertEqual(p.returncode, 2)
         self.assertIn("sha-unknown", p.stderr)
 
+    def test_dash_leading_sha_exits_2_sha_invalid(self):
+        # A '-'-leading value is rejected BEFORE git runs (it would be
+        # misread as a git option in argv) with its own code — not the
+        # accidental sha-unknown of a failed cat-file.
+        p = _cli("evidence", self.repo, "--", "--all")
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("sha-invalid", p.stderr)
+        self.assertNotIn("sha-unknown", p.stderr)
+
+    def test_missing_path_with_shas_is_not_a_repo(self):
+        # The error is about the path, not the sha: an explicit sha list
+        # must not relabel a missing repository as sha-unknown.
+        missing = Path(self._tmp.name) / "definitely-missing"
+        p = _cli("evidence", missing,
+                 "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef")
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("not-a-repo", p.stderr)
+
+    def test_shallow_clone_audit_carries_history_shallow_finding(self):
+        # A shallow clone (CI checkouts are the common case) audits the
+        # visible slice and the report says the floor is artificial —
+        # in the JSON and the text output. The full repository carries
+        # no such finding: the flag is a fact about the repository, not
+        # about the audit's parameters.
+        shallow = Path(self._tmp.name) / "shallow"
+        # `file://` URI: git ignores --depth for plain local path clones.
+        subprocess.run(["git", "clone", "-q", "--depth", "1",
+                        Path(self.repo).resolve().as_uri(), str(shallow)],
+                       check=True, capture_output=True, env=_env())
+        p = _cli(shallow, "--format", "json")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        rules = [f["rule"] for f in json.loads(p.stdout)["findings"]]
+        self.assertIn("history-shallow", rules)
+        t = _cli(shallow)
+        self.assertEqual(t.returncode, 0, t.stderr)
+        self.assertIn("history-shallow", t.stdout)
+
+    def test_full_repo_audit_carries_no_history_shallow_finding(self):
+        # Control: a full history has no artificial floor to declare.
+        p = _cli(self.repo, "--format", "json")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        rules = [f["rule"] for f in json.loads(p.stdout)["findings"]]
+        self.assertNotIn("history-shallow", rules)
+
     def test_not_a_repo_exits_2(self):
         empty = Path(self._tmp.name) / "notarepo"
         empty.mkdir()

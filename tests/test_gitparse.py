@@ -259,6 +259,176 @@ class RefExtractionTests(unittest.TestCase):
                 iter_commits(str(repo), base="no-such-branch")
             self.assertEqual(ctx.exception.code, "git-failed")
 
+    # ---- explicit sha boundary (get_commit) ----
+    # A sha is 1-64 hex characters, checked at the one place every explicit
+    # sha enters git. A '-'-leading value must never reach git's argv, where
+    # it would be misread as an option — on the web/MCP surfaces that is a
+    # network-facing request.
+
+    def test_sha_starting_with_dash_is_sha_invalid(self):
+        import tempfile
+        from ghostauthor.gitparse import get_commit
+        with tempfile.TemporaryDirectory() as td:
+            repo = self._build(td)
+            with self.assertRaises(ValueError) as ctx:
+                get_commit(str(repo), "--all")
+            self.assertIn("sha-invalid", str(ctx.exception))
+
+    def test_sha_non_hex_is_sha_invalid(self):
+        import tempfile
+        from ghostauthor.gitparse import get_commit
+        with tempfile.TemporaryDirectory() as td:
+            repo = self._build(td)
+            with self.assertRaises(ValueError) as ctx:
+                get_commit(str(repo), "zzzz")
+            self.assertIn("sha-invalid", str(ctx.exception))
+
+    def test_sha_too_long_is_sha_invalid(self):
+        import tempfile
+        from ghostauthor.gitparse import get_commit
+        with tempfile.TemporaryDirectory() as td:
+            repo = self._build(td)
+            with self.assertRaises(ValueError) as ctx:
+                get_commit(str(repo), "0" * 65)
+            self.assertIn("sha-invalid", str(ctx.exception))
+
+    def test_get_commit_missing_path_is_not_a_repo(self):
+        import tempfile
+        from pathlib import Path
+        from ghostauthor.gitparse import GitError, get_commit
+        # A missing path is about the PATH, not the sha: the same
+        # classification the audit uses, never a sha-unknown mislabel.
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(GitError) as ctx:
+                get_commit(str(Path(td) / "does-not-exist"),
+                           "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef")
+            self.assertEqual(ctx.exception.code, "not-a-repo")
+
+    def test_get_commit_unknown_sha_still_sha_unknown(self):
+        # Control: a well-formed sha the repo does not hold keeps its code.
+        import tempfile
+        from ghostauthor.gitparse import GitError, get_commit
+        with tempfile.TemporaryDirectory() as td:
+            repo = self._build(td)
+            with self.assertRaises(GitError) as ctx:
+                get_commit(str(repo),
+                           "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef")
+            self.assertEqual(ctx.exception.code, "sha-unknown")
+
+    def test_get_commit_short_sha_round_trips(self):
+        # Control: short hex prefixes remain valid sha forms.
+        import tempfile
+        from ghostauthor.gitparse import get_commit, iter_commits
+        with tempfile.TemporaryDirectory() as td:
+            repo = self._build(td)
+            head = iter_commits(str(repo))[0]
+            c = get_commit(str(repo), head.sha[:8])
+            self.assertEqual(c.sha, head.sha)
+
+
+class ShallowRepositoryTests(unittest.TestCase):
+    """A shallow clone's ledger must say the floor is artificial.
+
+    CI checkouts (`actions/checkout` defaults to `fetch-depth: 1`) are
+    shallow: the audit of such a repository covers only the truncated
+    history, and the report must carry a `history-shallow` finding —
+    the same finding on every surface, from the one definition in
+    `gitparse.flag_shallow_history`.
+    """
+
+    def _build(self, root):
+        import os
+        import subprocess
+        from pathlib import Path
+        repo = Path(root) / "full"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", "-b", "main", str(repo)],
+                       check=True, capture_output=True)
+
+        def commit(ts, msg, content):
+            (repo / "f.txt").write_text(content, encoding="utf-8")
+            e = dict(os.environ)
+            e.update({"GIT_AUTHOR_NAME": "Sam",
+                      "GIT_AUTHOR_EMAIL": "sam@example.com",
+                      "GIT_COMMITTER_NAME": "Sam",
+                      "GIT_COMMITTER_EMAIL": "sam@example.com",
+                      "GIT_AUTHOR_DATE": f"{ts} +0000",
+                      "GIT_COMMITTER_DATE": f"{ts} +0000"})
+            subprocess.run(["git", "-C", str(repo), "add", "-A"],
+                           check=True, env=e, capture_output=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", msg],
+                           check=True, env=e, capture_output=True)
+
+        commit(1767225600, "one", "1\n")
+        commit(1767229200, "two", "2\n")
+        # The tip carries an UNRECOGNIZED co-author, so a depth-1 clone of
+        # it has a per-commit finding to order history-shallow against.
+        commit(1767232800,
+               "three\n\nCo-Authored-By: Unknown Bot <bot@unknown.example>",
+               "3\n")
+        return repo
+
+    def _shallow_clone(self, root, src):
+        import subprocess
+        from pathlib import Path
+        dst = Path(root) / "shallow"
+        # `file://` URI on purpose: git IGNORES --depth for plain local
+        # path clones ("--depth is ignored in local clones; use file://
+        # instead"), so a path source would silently give a FULL clone.
+        subprocess.run(["git", "clone", "-q", "--depth", "1",
+                        Path(src).resolve().as_uri(), str(dst)],
+                       check=True, capture_output=True)
+        return dst
+
+    def _report(self, repo):
+        from ghostauthor.engine import build_report
+        from ghostauthor.gitparse import iter_commits
+        from ghostauthor.roster import builtin_roster_path, load_roster
+        return build_report(iter_commits(str(repo)),
+                            load_roster(builtin_roster_path()))
+
+    def test_is_shallow_false_on_full_repo(self):
+        import tempfile
+        from ghostauthor.gitparse import is_shallow
+        with tempfile.TemporaryDirectory() as td:
+            repo = self._build(td)
+            self.assertFalse(is_shallow(str(repo)))
+
+    def test_is_shallow_true_on_shallow_clone(self):
+        import tempfile
+        from ghostauthor.gitparse import is_shallow
+        with tempfile.TemporaryDirectory() as td:
+            src = self._build(td)
+            dst = self._shallow_clone(td, src)
+            self.assertTrue(is_shallow(str(dst)))
+
+    def test_flag_appends_history_shallow_after_commit_findings(self):
+        import tempfile
+        from ghostauthor.gitparse import flag_shallow_history
+        with tempfile.TemporaryDirectory() as td:
+            src = self._build(td)
+            dst = self._shallow_clone(td, src)
+            report = self._report(dst)
+            self.assertEqual(report.total_commits, 1)  # the truncated floor
+            flag_shallow_history(report, str(dst))
+            rules = [f.rule for f in report.findings]
+            # The per-commit finding keeps its place; history-shallow
+            # lands after all of them — a deterministic order.
+            self.assertEqual(rules, ["cosigned-unknown", "history-shallow"])
+            last = report.findings[-1]
+            self.assertEqual(last.severity, "warn")
+            self.assertEqual(last.evidence, "repository")
+
+    def test_flag_is_a_no_op_on_full_repo(self):
+        import tempfile
+        from ghostauthor.gitparse import flag_shallow_history
+        with tempfile.TemporaryDirectory() as td:
+            repo = self._build(td)
+            report = self._report(repo)
+            flag_shallow_history(report, str(repo))
+            self.assertNotIn("history-shallow",
+                             [f.rule for f in report.findings])
+
 
 class EncodingTests(unittest.TestCase):
     """Non-ASCII commit data must survive the git subprocess round-trip.

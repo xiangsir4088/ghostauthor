@@ -34,7 +34,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from .engine import (DEFAULT_SESSION_GAP_MINUTES, build_gate, build_report,
                      compute_ratio)
-from .gitparse import GitError, iter_commits
+from .gitparse import GitError, flag_shallow_history, iter_commits
 from .models import Report
 from .report import HTML_CSS, SCHEMA_VERSION
 from .roster import Roster
@@ -256,6 +256,10 @@ def build_portfolio(paths: Sequence[Path], roster: Roster,
                 commits, roster, repo_path=repo_path, ref=ref,
                 session_gap_minutes=session_gap_minutes,
                 since=since, until=until)
+            # A shallow repository's per-repo report carries the
+            # history-shallow finding, exactly as the single-repo audit
+            # does (one shared definition in gitparse).
+            flag_shallow_history(report, repo_path)
         except (GitError, ValueError, OSError) as exc:
             entries.append(RepoEntry(name=name, path=repo_path, ref=ref,
                                      error=str(exc)))

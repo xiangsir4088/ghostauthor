@@ -26,7 +26,7 @@ from . import __version__
 from .coverage import build_coverage, render_coverage_json
 from .engine import DEFAULT_SESSION_GAP_MINUTES, build_report
 from .evidence import render_evidence_json, select_evidence_commits
-from .gitparse import GitError, iter_commits
+from .gitparse import GitError, flag_shallow_history, iter_commits
 from .options import (OptionError, resolve_gate, resolve_roster,
                       resolve_scope, resolve_session_gap, resolve_window,
                       split_code)
@@ -105,6 +105,10 @@ def _audit_one(entry: Dict[str, Any], roster: Roster, since: Optional[int],
         # environment failure, not a verdict: 500, never a silent report.
         result.update(status=500, error=_err("io-error", str(exc)))
         return result
+    # Same finding the CLI and the MCP server append: a shallow
+    # repository's ledger must say the floor is artificial (one shared
+    # definition in gitparse).
+    flag_shallow_history(report, str(Path(path).resolve()))
 
     # Byte-stable: the report served is EXACTLY the CLI's bytes. It is
     # returned as a pre-serialized STRING (like /api/evidence and
@@ -178,8 +182,9 @@ def handle_evidence(params: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
     truth, three skins.
 
     Status model (mirrors the exit-code contract):
-      400  bad request  — missing path, bad shas, scope-conflict, ref-invalid,
-           window-bound-invalid, roster-conflict, roster-error, window-empty
+      400  bad request  — missing path, bad shas, sha-invalid, scope-conflict,
+           ref-invalid, window-bound-invalid, roster-conflict, roster-error,
+           window-empty
       404  not-a-repo   — nothing to audit there
       422  no-commits / sha-unknown — well-formed request, nothing to show
     """

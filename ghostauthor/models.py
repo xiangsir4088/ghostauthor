@@ -128,6 +128,7 @@ RULE_TRAILER_IN_BODY = "trailer-in-body"
 RULE_TRAILER_NO_EMAIL = "trailer-no-email"
 RULE_MULTI_AGENT = "multi-agent-commit"
 RULE_AI_RATIO_GATE = "ai-ratio-gate"
+RULE_HISTORY_SHALLOW = "history-shallow"
 
 RULE_INFO: Dict[str, Tuple[str, str]] = {
     RULE_COSIGNED_UNKNOWN: (
@@ -151,6 +152,12 @@ RULE_INFO: Dict[str, Tuple[str, str]] = {
     RULE_AI_RATIO_GATE: (
         "AI-signed ratio above limit",
         "The agent-signed commit ratio exceeds --max-ai-ratio."),
+    RULE_HISTORY_SHALLOW: (
+        "Shallow clone: history truncated",
+        "The repository is a shallow clone, so this ledger covers only "
+        "the truncated history: commits older than the clone depth are "
+        "invisible to the audit, and every ratio below them is computed "
+        "on the visible slice only."),
 }
 
 

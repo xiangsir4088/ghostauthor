@@ -194,10 +194,13 @@ same request, so they cannot disagree with it.
 - **output**: the tool's text content is exactly
   `render_evidence_json(commits, roster)` — the bytes validated by
   `evidence.schema.json`
-- **errors**: the same codes as the CLI, plus `sha-unknown` (a SHA in `shas`
-  that is not a commit in the repository) and `bad-shas` (`shas` is not an
-  array of strings). A mistyped sha is **rejected, never coerced** — the
-  same rule the web transport applies to the same field.
+- **errors**: the same codes as the CLI, plus `sha-invalid` (a value in
+  `shas` that is not a SHA at all — 1–64 hex characters; rejected before
+  git runs, so a `-`-leading value can never be misread as a git option),
+  `sha-unknown` (a SHA in `shas` that is not a commit in the repository)
+  and `bad-shas` (`shas` is not an array of strings). A mistyped sha is
+  **rejected, never coerced** — the same rule the web transport applies to
+  the same field.
 
 `adoption_diagnosis` — why the ratio is low:
 

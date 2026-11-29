@@ -38,7 +38,7 @@ from . import __version__
 from .coverage import build_coverage, render_coverage_json
 from .engine import DEFAULT_SESSION_GAP_MINUTES, build_report
 from .evidence import render_evidence_json, select_evidence_commits
-from .gitparse import GitError, iter_commits
+from .gitparse import GitError, flag_shallow_history, iter_commits
 from .options import (OptionError, Scope, resolve_gate, resolve_roster,
                       resolve_scope, resolve_session_gap, resolve_window)
 from .report import render_json
@@ -121,6 +121,9 @@ def _audit_report(args: Dict[str, Any]) -> Tuple[Optional[str], Optional[str]]:
         # window-empty / window-invalid: the request is well-formed but this
         # repo cannot answer it.
         return None, str(exc)
+    # Same finding the CLI appends: a shallow repository's ledger must
+    # say the floor is artificial (one shared definition in gitparse).
+    flag_shallow_history(report, str(Path(path).resolve()))
     return render_json(report), None
 
 

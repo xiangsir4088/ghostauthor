@@ -18,7 +18,8 @@ import re
 import subprocess
 from typing import List, Optional, Tuple
 
-from .models import COAUTHOR_LINE_RE, CommitInfo, Trailer
+from .models import (COAUTHOR_LINE_RE, CommitInfo, Finding, Report,
+                     RULE_HISTORY_SHALLOW, Trailer)
 
 # Framing characters: C1 control characters, invisible in prose and
 # effectively never emitted by humans or LLMs into commit messages.
@@ -86,6 +87,46 @@ def _run_git(args: List[str]) -> str:
             raise GitError("no-commits", err)
         raise GitError("git-failed", err)
     return proc.stdout
+
+
+def is_shallow(repo_path: str) -> bool:
+    """True when the repository is a shallow clone.
+
+    A shallow history is a fact about the repository (the `.git/shallow`
+    boundary), read from git — deterministic with respect to repository
+    state, never inferred. It matters because an audit of a shallow clone
+    covers only the truncated history: the ledger is honest about what it
+    saw, but the reader must be told the floor is artificial. CI checkouts
+    (`actions/checkout` defaults to `fetch-depth: 1`) are shallow, which
+    makes this the most common way a truncated ledger reaches a reader.
+    """
+    out = _run_git(["-C", str(repo_path), "rev-parse",
+                    "--is-shallow-repository"])
+    return out.strip() == "true"
+
+
+def flag_shallow_history(report: Report, repo_path: str) -> None:
+    """Append the `history-shallow` finding when the repository is a
+    shallow clone.
+
+    Called by every surface that builds an audit report from a real
+    repository (the CLI `audit` command and the `evidence --bundle`
+    report, the MCP `audit` tool, the web `/api/audit` endpoint, and the
+    per-repository portfolio scan): the boundary is defined ONCE here,
+    not copied per surface. The shallow state is read from git
+    (`is_shallow`) — a repository fact, never inferred — and the finding
+    is appended after all per-commit findings, so the order is
+    deterministic. Call it only after a successful commit read: a path
+    that is not a repository is classified by the commit read itself,
+    never by this check.
+    """
+    if is_shallow(repo_path):
+        report.findings.append(Finding(
+            rule=RULE_HISTORY_SHALLOW, severity="warn",
+            evidence="repository",
+            detail="shallow clone: commits older than the clone depth "
+                   "are invisible to this audit; every ratio is computed "
+                   "on the visible slice only"))
 
 
 def parse_trailer_block(message: str) -> List[Trailer]:
@@ -261,22 +302,44 @@ def iter_commits(repo_path: str, all_refs: bool = False,
     return commits
 
 
+# A git sha is 1-64 hex characters (full or short form). Anything else —
+# a leading '-', whitespace, non-hex — is not a name git would resolve,
+# and on the network-facing surfaces a '-'-leading value must never reach
+# git's argv, where it would be misread as an option. The check lives
+# HERE, at the one place every explicit sha enters git, so the CLI
+# `evidence` command, the MCP `commit_evidence` tool and the web
+# `/api/evidence` endpoint all reject it identically — the boundary is
+# defined once, not copied per surface.
+_SHA_RE = re.compile(r"[0-9a-fA-F]{1,64}")
+
+
 def get_commit(repo_path: str, sha: str) -> CommitInfo:
     """Extract one commit by sha — any commit object in the object store,
-    not limited to a ref. `sha-unknown` (GitError) when the sha does not
-    name a commit in this repository.
+    not limited to a ref. `sha-invalid` (ValueError) when the value is
+    not a sha at all (1-64 hex characters); `sha-unknown` (GitError)
+    when the sha names no commit in this repository; `not-a-repo`
+    (GitError) when the path is not a repository.
 
     Uses the exact same framing as `iter_commits`, so a per-sha reading
     equals what a scan of the same repository state would read: the
     evidence command and the audit can never see two different versions
     of the same commit.
     """
+    if _SHA_RE.fullmatch(sha) is None:
+        raise ValueError(
+            f"sha-invalid: {sha!r} is not a sha (1-64 hex characters)")
     proc = subprocess.run(
         ["git", "-c", "i18n.logOutputEncoding=UTF-8",
          "-c", "core.quotepath=false", "-C", str(repo_path), "cat-file",
          "-e", sha + "^{commit}"],
         capture_output=True, text=True, encoding="utf-8", errors="replace")
     if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout).strip()
+        # The same real-world states _run_git classifies for the audit:
+        # a missing or non-repository path is `not-a-repo`, never a
+        # claim about the sha.
+        if "cannot change to" in err or "not a git repository" in err:
+            raise GitError("not-a-repo", err)
         raise GitError("sha-unknown",
                        f"{sha[:12]} is not a commit in this repository")
     out = _run_git(["-C", str(repo_path), "log", "-1", "--numstat",

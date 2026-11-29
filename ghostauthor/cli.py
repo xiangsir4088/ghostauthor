@@ -47,7 +47,7 @@ from .coverage import (build_coverage, render_coverage_json,
 from .engine import DEFAULT_SESSION_GAP_MINUTES, build_report
 from .evidence import (build_bundle, render_evidence_json,
                        render_evidence_text, select_evidence_commits)
-from .gitparse import GitError, iter_commits
+from .gitparse import GitError, flag_shallow_history, iter_commits
 from .lint import lint_roster
 from .models import parse_window_value
 from .options import (OptionError, resolve_gate, resolve_roster, resolve_scope,
@@ -442,6 +442,9 @@ def evidence_main(argv: Optional[List[str]] = None) -> int:
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
+        # The bundle's report.json must equal the audit's bytes — including
+        # the history-shallow finding when the repository is a shallow clone.
+        flag_shallow_history(report, str(Path(args.path).resolve()))
         if args.roster_dir is not None:
             roster_files = sorted(Path(args.roster_dir).glob("*.json"))
         elif args.roster is not None:
@@ -748,6 +751,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    # A shallow repository's ledger covers only the visible slice of the
+    # history: the finding says the floor is artificial. One shared
+    # definition (gitparse.flag_shallow_history), every surface calls it.
+    flag_shallow_history(report, str(Path(args.path).resolve()))
 
     if args.fmt == "json":
         text = render_json(report)
