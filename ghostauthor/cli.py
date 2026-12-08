@@ -50,8 +50,8 @@ from .evidence import (build_bundle, render_evidence_json,
 from .gitparse import GitError, flag_shallow_history, iter_commits
 from .lint import lint_roster
 from .models import parse_window_value
-from .options import (OptionError, resolve_gate, resolve_roster, resolve_scope,
-                      resolve_session_gap, resolve_window)
+from .options import (OptionError, Scope, resolve_gate, resolve_roster,
+                      resolve_scope, resolve_session_gap, resolve_window)
 from .portfolio import (build_portfolio, discover_repos, read_repo_list,
                         render_portfolio_html, render_portfolio_json,
                         render_portfolio_text)
@@ -72,7 +72,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="ghostauthor",
         description="Deterministic AI code provenance ledger: who signed the "
-                    "commits in your repo — auditable, reproducible, no LLM.")
+                    "commits in your repo — auditable, reproducible, no LLM.",
+        epilog="subcommands: sign, evidence, coverage, portfolio, "
+               "install-hook, uninstall-hook, lint-roster "
+               "(each: `ghostauthor <subcommand> --help`; the audit command "
+               "above is the default surface)")
     p.add_argument("path", nargs="?", default=".",
                    help="repository path (default: current directory)")
     # --all and --ref are deliberately NOT an argparse mutually-exclusive
@@ -113,7 +117,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--session-gap", type=int,
                    default=DEFAULT_SESSION_GAP_MINUTES, metavar="MINUTES",
                    help="max gap between agent commits still counted as one "
-                        "session (default: 360)")
+                        f"session (default: {DEFAULT_SESSION_GAP_MINUTES})")
     p.add_argument("--max-ai-ratio", type=float, default=None, metavar="X",
                    help="exit 4 if the agent-signed commit ratio exceeds X "
                         "(0..1); off by default")
@@ -351,7 +355,8 @@ def _build_evidence_parser() -> argparse.ArgumentParser:
                     "they can never disagree. The JSON shape is "
                     "provisional in v1.2 (frozen in v1.3).")
     p.add_argument("path", nargs="?", default=".",
-                   help="repository path (default: current directory)")
+                   help="repository path (default: current directory); "
+                        "must be given explicitly when commit SHAs follow")
     p.add_argument("shas", nargs="*", metavar="SHA",
                    help="commits to produce evidence for (default: every "
                         "commit in scope; order preserved)")
@@ -466,8 +471,11 @@ def evidence_main(argv: Optional[List[str]] = None) -> int:
                 dest = bundle_dir / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(data)
-            (bundle_dir / "manifest.txt").write_text(manifest,
-                                                     encoding="utf-8")
+            # write_bytes, never write_text: text mode translates \n to
+            # os.linesep on Windows, and the manifest promises canonical LF
+            # — the bundle must be byte-identical across platforms.
+            (bundle_dir / "manifest.txt").write_bytes(
+                manifest.encode("utf-8"))
         except OSError as exc:
             print(f"error: bundle-write-failed: {exc}", file=sys.stderr)
             return 2
@@ -479,6 +487,33 @@ def evidence_main(argv: Optional[List[str]] = None) -> int:
     else:
         sys.stdout.write(render_evidence_text(commits, roster))
     return 0
+
+
+def _write_out(text: str, out: Optional[str]) -> bool:
+    """Write the report to FILE, or stdout when no FILE was given.
+
+    Returns False (after printing the error) when the file could not be
+    written: a failed write is an environment error and must carry the
+    exit-code contract like every other one — the bare `write_text` this
+    replaces let OSError escape as a traceback with exit 1, undocumented
+    and indistinguishable from a crash. BrokenPipeError (a downstream
+    consumer closing the pipe early) is an OSError subclass too; for a
+    closed pipe there is nobody left to tell, so it passes silently.
+    """
+    if out is None:
+        try:
+            sys.stdout.write(text)
+        except BrokenPipeError:
+            pass
+        return True
+    try:
+        Path(out).write_text(text, encoding="utf-8")
+    except BrokenPipeError:
+        return True
+    except OSError as exc:
+        print(f"error: output-write-failed: {exc}", file=sys.stderr)
+        return False
+    return True
 
 
 def _build_coverage_parser() -> argparse.ArgumentParser:
@@ -553,10 +588,8 @@ def coverage_main(argv: Optional[List[str]] = None) -> int:
 
     text = (render_coverage_json(cov) if args.fmt == "json"
             else render_coverage_text(cov))
-    if args.out:
-        Path(args.out).write_text(text, encoding="utf-8")
-    else:
-        sys.stdout.write(text)
+    if not _write_out(text, args.out):
+        return 2
     return 0
 
 
@@ -612,6 +645,13 @@ def portfolio_main(argv: Optional[List[str]] = None) -> int:
     assert roster is not None
 
     try:
+        # ONE definition of the scope rules — see `options.resolve_scope`.
+        # The portfolio takes only a per-repo ref, but it goes through the
+        # same Scope validation as every other surface: a bad `--ref` used
+        # to fall through to the per-repository scan, get swallowed by the
+        # per-repo error record, and resurface as the misleading
+        # `portfolio-empty` instead of `ref-invalid`.
+        resolve_scope({"ref": args.ref})
         since, until = resolve_window(args.since, args.until)
         max_ratio = resolve_gate(args.max_ai_ratio)
         # The session gap is validated HERE, before any repository is
@@ -654,10 +694,8 @@ def portfolio_main(argv: Optional[List[str]] = None) -> int:
     text = (render_portfolio_json(pf) if args.fmt == "json"
             else render_portfolio_html(pf, title=args.title) if args.fmt == "html"
             else render_portfolio_text(pf))
-    if args.out:
-        Path(args.out).write_text(text, encoding="utf-8")
-    else:
-        sys.stdout.write(text)
+    if not _write_out(text, args.out):
+        return 2
     # Same contract as the single-repo audit: the report is produced first,
     # then the exit code states the verdict. 4 = gate breached.
     return 4 if (pf.gate is not None and pf.gate["breached"]) else 0
@@ -767,10 +805,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     else:
         text = render_text(report)
 
-    if args.out:
-        Path(args.out).write_text(text, encoding="utf-8")
-    else:
-        sys.stdout.write(text)
+    if not _write_out(text, args.out):
+        return 2
 
     if report.gate is not None and report.gate["breached"]:
         return 4

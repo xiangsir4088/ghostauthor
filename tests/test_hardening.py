@@ -289,8 +289,13 @@ class WindowCodeTests(unittest.TestCase):
         self.assertIn("window-invalid", cli.stderr)
         st, body = handle_audit({"entries": [{"path": str(self.mixed)}],
                                  "since": "2026-06-01", "until": "2026-01-01"})
-        self.assertEqual(st, 200)
-        self.assertEqual(body["results"][0]["error"]["code"], "window-invalid")
+        # The window is a REQUEST-level option: since >= until is a fault
+        # with the request, not with the repository, so the web transport
+        # now rejects it at the top level (400) exactly like the CLI's
+        # exit 2 — it used to answer 200 with the error buried inside the
+        # entry, disagreeing with the CLI about where the fault lives.
+        self.assertEqual(st, 400)
+        self.assertEqual(body["error"]["code"], "window-invalid")
 
 
 class OptionDetailTests(unittest.TestCase):

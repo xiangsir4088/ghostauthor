@@ -124,11 +124,16 @@ class Scope:
                 "scope-invalid",
                 "all/all_refs must be a boolean (true/false), not "
                 f"{type(self.all_refs).__name__}")
-        if self.all_refs and self.ref:
+        # `is not None`, not truthiness: an EMPTY ref (`--ref=`, a JSON
+        # client sending `ref: ""`) is a present-but-malformed value, so it
+        # must conflict here rather than silently collapsing to another
+        # scope — `if self.all_refs and self.ref` let `""` through, and
+        # `--all --ref=` quietly scanned every ref while reporting "all".
+        if self.all_refs and self.ref is not None:
             raise OptionError("ref-conflict",
                               "all_refs (the CLI spells it --all) cannot be "
                               "combined with ref")
-        if self.all_refs and self.base:
+        if self.all_refs and self.base is not None:
             raise OptionError("ref-conflict",
                               "all_refs (the CLI spells it --all) cannot be "
                               "combined with base")
@@ -139,6 +144,10 @@ class Scope:
                 raise OptionError(
                     "ref-invalid",
                     f"{name} must be a string, not {type(value).__name__}")
+            if not value.strip():
+                raise OptionError(
+                    "ref-invalid",
+                    f"{name} must be a non-empty ref name")
             if value.startswith("-"):
                 raise OptionError("ref-invalid",
                                   f"{name} cannot start with '-'")
@@ -191,6 +200,19 @@ def resolve_scope(params: Mapping[str, Any], *,
     return scope
 
 
+def _check_window_order(since: Optional[int], until: Optional[int]) -> None:
+    """ONE definition of "contradictory bounds" — since >= until is
+    `window-invalid`, not an empty answer. `resolve_window` raises it at
+    request-resolution time (so portfolio, whose per-repo scan used to
+    swallow it into `portfolio-empty`, names the real fault), and
+    `apply_window` keeps it for library callers that construct bounds
+    directly. The message is byte-identical to what `apply_window` has
+    always raised.
+    """
+    if since is not None and until is not None and since >= until:
+        raise OptionError("window-invalid", "since must be before until")
+
+
 def resolve_window(since_raw: Any = None,
                    until_raw: Any = None) -> Tuple[Optional[int], Optional[int]]:
     """Resolve the time-window bounds: (since, until).
@@ -199,16 +221,33 @@ def resolve_window(since_raw: Any = None,
     tests. Both bounds accept epoch seconds, ``YYYY-MM-DD`` (UTC midnight)
     or ISO 8601; a naive datetime is UTC. No wall clock is involved: the
     bound is pure data.
+
+    Types are checked, not coerced: a JSON client sending `since: 123`
+    (an int) is rejected with `window-bound-invalid` instead of being
+    stringified into "123" — the same rule `Scope.validate` applies to
+    refs. Contradictory bounds are rejected HERE, once, as a request
+    error, instead of being rediscovered per repository by the window
+    filter.
     """
     since = until = None
-    try:
-        if since_raw not in (None, ""):
-            since = parse_window_value(str(since_raw))
-        if until_raw not in (None, ""):
-            until = parse_window_value(str(until_raw))
-    except ValueError as exc:
-        code, detail = split_code(str(exc))
-        raise OptionError(code, detail) from None
+    for name, raw in (("since", since_raw), ("until", until_raw)):
+        if raw is None or (isinstance(raw, str) and raw == ""):
+            continue
+        if not isinstance(raw, str):
+            raise OptionError(
+                "window-bound-invalid",
+                f"{name} must be a string (epoch seconds, YYYY-MM-DD or "
+                f"ISO 8601), not {type(raw).__name__}")
+        try:
+            value = parse_window_value(raw)
+        except ValueError as exc:
+            code, detail = split_code(str(exc))
+            raise OptionError(code, detail) from None
+        if name == "since":
+            since = value
+        else:
+            until = value
+    _check_window_order(since, until)
     return since, until
 
 
@@ -235,8 +274,7 @@ def apply_window(commits: List[CommitInfo], since: Optional[int] = None,
     * `no-commits`    — there is nothing to filter at all;
     * `window-empty`  — the window selects no commit.
     """
-    if since is not None and until is not None and since >= until:
-        raise ValueError("window-invalid: since must be before until")
+    _check_window_order(since, until)
     if not commits:
         raise ValueError("no-commits: nothing to aggregate")
     windowed = [c for c in commits
@@ -274,13 +312,22 @@ def resolve_roster(roster_path: Optional[str] = None,
             raise OptionError(
                 "roster-invalid",
                 f"{name} must be a path string, not {type(value).__name__}")
-    if roster_path and roster_dir:
+        if isinstance(value, str) and not value.strip():
+            # An EMPTY path is a present-but-malformed value, not a
+            # fallback: `""` is falsy, so the truthiness checks below used
+            # to route `--roster ""` to the builtin roster and answer a
+            # question the caller did not ask.
+            raise OptionError("roster-invalid",
+                              f"{name} must be a non-empty path")
+    # Conflicts use identity, not truthiness — same reason as above.
+    if roster_path is not None and roster_dir is not None:
         raise OptionError("roster-conflict",
                           "use roster or roster_dir, not both")
     try:
-        if roster_dir:
+        if roster_dir is not None:
             return load_roster_dir(roster_dir)
-        return load_roster(roster_path or builtin_roster_path())
+        return load_roster(roster_path if roster_path is not None
+                           else builtin_roster_path())
     except RosterError as exc:
         # `str(exc)` starts with the rule id — keep it that way.
         raise OptionError("roster-error", str(exc)) from None

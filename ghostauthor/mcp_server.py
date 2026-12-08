@@ -63,6 +63,23 @@ def _scope(args: Dict[str, Any], *, shas_given: bool = False) -> Scope:
     return resolve_scope(args, shas_given=shas_given)
 
 
+def _request_path(args: Dict[str, Any]) -> str:
+    """The requested repository path — checked, never guessed.
+
+    Only an ABSENT path defaults to the working directory. An empty or
+    non-string path is a request error (`missing-path`, the web
+    transport's code for the same request): the truthiness default this
+    replaces turned `""`, `0` and `[]` into a silent audit of the
+    server's own cwd — a confident answer to a question nobody asked.
+    """
+    path = args.get("path")
+    if path is None:
+        return "."
+    if not isinstance(path, str) or not path:
+        raise OptionError("missing-path", "path must be a non-empty string")
+    return path
+
+
 def _audit_report(args: Dict[str, Any]) -> Tuple[Optional[str], Optional[str]]:
     """Pure audit handler: args dict -> (report_json | None, error | None).
 
@@ -71,7 +88,10 @@ def _audit_report(args: Dict[str, Any]) -> Tuple[Optional[str], Optional[str]]:
     request-level errors carry the same codes. Never raises: every failure is
     returned as (None, "<code>: <msg>").
     """
-    path = args.get("path") or "."
+    try:
+        path = _request_path(args)
+    except OptionError as exc:
+        return None, str(exc)
 
     try:
         roster = resolve_roster(args.get("roster"), args.get("roster_dir"))
@@ -135,7 +155,10 @@ def _evidence_report(args: Dict[str, Any]) -> Tuple[Optional[str], Optional[str]
     output is byte-identical to the CLI's `evidence --format json`. No bundle:
     the bundle writes files and the server never writes files. Never raises.
     """
-    path = args.get("path") or "."
+    try:
+        path = _request_path(args)
+    except OptionError as exc:
+        return None, str(exc)
     shas = args.get("shas")
     if shas is not None:
         # Types are CHECKED, not coerced (see `options`): the web transport
@@ -190,7 +213,10 @@ def _coverage_report(args: Dict[str, Any]) -> Tuple[Optional[str], Optional[str]
     This is the diagnosis, not an attribution: markers are hints, they never
     change a bucket, and a commit with no marker produces no claim.
     """
-    path = args.get("path") or "."
+    try:
+        path = _request_path(args)
+    except OptionError as exc:
+        return None, str(exc)
 
     try:
         roster = resolve_roster(args.get("roster"), args.get("roster_dir"))
@@ -454,8 +480,22 @@ def _handle(method: str, params: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 def serve() -> None:
-    for line in sys.stdin:
-        line = line.strip()
+    # Bytes preferred: iterating the TextIOWrapper decodes each line OUTSIDE
+    # the handler below, so one non-UTF-8 line raised UnicodeDecodeError and
+    # ended the session — the exact failure mode the JSON checks guard
+    # against. Read bytes, decode leniently; an undecodable line becomes
+    # U+FFFD, fails the JSON parse, and is answered with silence, like any
+    # other malformed request. (A text stream without a `.buffer` — an
+    # embedded or wrapped stdin — is still served, decoded already.)
+    stream = getattr(sys.stdin, "buffer", sys.stdin)
+    for raw_line in stream:
+        try:
+            if isinstance(raw_line, bytes):
+                line = raw_line.decode("utf-8", errors="replace").strip()
+            else:
+                line = raw_line.strip()
+        except (UnicodeDecodeError, AttributeError):
+            continue
         if not line:
             continue
         try:
@@ -487,8 +527,13 @@ def serve() -> None:
             # not take the session down either.
             out = {"jsonrpc": "2.0", "id": msg_id,
                    "error": {"code": -32603, "message": str(exc)}}
-        sys.stdout.write(json.dumps(out) + "\n")
-        sys.stdout.flush()
+        try:
+            sys.stdout.write(json.dumps(out) + "\n")
+            sys.stdout.flush()
+        except BrokenPipeError:
+            # The client closed the pipe: there is nobody left to answer,
+            # and an escaping traceback would end the session noisily.
+            return
 
 
 if __name__ == "__main__":

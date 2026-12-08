@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from typing import List
 
 from .models import RULE_AI_RATIO_GATE, RULE_INFO, Report
@@ -111,16 +112,23 @@ def render_sarif(report: Report) -> str:
 
     for f in report.findings:
         _rule(f.rule)
-        results.append({
-            "ruleId": f.rule,
-            "level": "warning" if f.severity == "warn" else "note",
-            "message": {"text": f"{f.evidence} — {f.detail}"},
-            "locations": [{
+        if f.evidence == "repository":
+            # A repository-level finding (history-shallow) names no commit:
+            # `evidence.split(":")[0]` would surface "repository" as the
+            # NAME of a commit, which no consumer can resolve.
+            locations = []
+        else:
+            locations = [{
                 "logicalLocations": [
                     {"name": f.evidence.split(":", 1)[0].strip(),
                      "kind": "commit"},
                 ],
-            }],
+            }]
+        results.append({
+            "ruleId": f.rule,
+            "level": "warning" if f.severity == "warn" else "note",
+            "message": {"text": f"{f.evidence} — {f.detail}"},
+            "locations": locations,
         })
     if report.gate is not None and report.gate["breached"]:
         _rule(RULE_AI_RATIO_GATE)
@@ -214,9 +222,38 @@ def render_text(report: Report) -> str:
         out.append("")
         out.append(f"findings ({len(report.findings)}):")
         for f in report.findings:
-            out.append(f"  [{f.severity:<4}] {f.rule}  {f.evidence}")
+            # One finding, one record: a folded trailer's embedded newline
+            # used to break the block's indentation. The JSON keeps the
+            # exact multi-line bytes; this is the human summary.
+            evidence = " ".join(f.evidence.split())
+            out.append(f"  [{f.severity:<4}] {f.rule}  {evidence}")
             out.append(f"         {f.detail}")
     return "\n".join(out) + "\n"
+
+
+def _md_cell(value: str) -> str:
+    """Escape a commit-controlled value for a markdown table cell.
+
+    Markdown is a deliverable, and author names are data: an author git
+    records as "A|B" used to add a column to the table mid-row. Backslash
+    first, so the pipe escape is not itself escaped twice.
+    """
+    return value.replace("\\", "\\\\").replace("|", "\\|")
+
+
+def _md_code(value: str) -> str:
+    """Render a commit-controlled value as a single-line code span.
+
+    Newlines inside a code span are not markdown (folded trailer
+    continuations used to split the span and break the list item), and a
+    backtick run would end the span early — so the delimiter is chosen
+    longer than any backtick run the value contains. Whitespace is
+    collapsed; the JSON report keeps the exact bytes.
+    """
+    text = " ".join(str(value).split())
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    delim = "`" * (longest + 1)
+    return f"{delim} {text} {delim}"
 
 
 def render_markdown(report: Report) -> str:
@@ -224,8 +261,8 @@ def render_markdown(report: Report) -> str:
     out: List[str] = []
     out.append("# ghostauthor report")
     out.append("")
-    out.append(f"- repo: `{report.repo_path}`")
-    out.append(f"- ref: `{report.ref}`")
+    out.append(f"- repo: {_md_code(report.repo_path)}")
+    out.append(f"- ref: {_md_code(report.ref)}")
     out.append(f"- total commits: {total}")
     out.append(f"- AI-signed ratio: **{_pct_ratio(report.ai_ratio)}**")
     out.append("")
@@ -239,7 +276,8 @@ def render_markdown(report: Report) -> str:
         out.append("| agent | commits | +added | -removed | sessions | longest |")
         out.append("|---|---:|---:|---:|---:|---:|")
         for a in report.agents:
-            out.append(f"| {a.display_name} | {a.commits} | {a.lines_added} "
+            out.append(f"| {_md_cell(a.display_name)} | {a.commits} | "
+                       f"{a.lines_added} "
                        f"| {a.lines_removed} | {a.session_count} "
                        f"| {a.longest_session_commits} |")
         out.append("")
@@ -250,7 +288,7 @@ def render_markdown(report: Report) -> str:
         out.append("| author | " + " | ".join(cols) + " | total |")
         out.append("|---|" + "---:|" * (len(cols) + 1))
         for a in report.authors:
-            label = f"{a.name} <{a.email}>"
+            label = _md_cell(f"{a.name} <{a.email}>")
             cells = " | ".join(str(a.by_agent.get(c, 0)) for c in cols)
             out.append(f"| {label} | {cells} | {a.commits} |")
         out.append("")
@@ -264,7 +302,8 @@ def render_markdown(report: Report) -> str:
         out.append(f"## findings ({len(report.findings)})")
         out.append("")
         for f in report.findings:
-            out.append(f"- **[{f.severity}] {f.rule}** `{f.evidence}` — {f.detail}")
+            evidence = _md_code(f.evidence)
+            out.append(f"- **[{f.severity}] {f.rule}** {evidence} — {f.detail}")
         out.append("")
     out.append("Every count above is traceable: the JSON report carries the full "
                "commit lists per bucket, per agent and per session.")

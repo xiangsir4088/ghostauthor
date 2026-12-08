@@ -144,14 +144,23 @@ def handle_audit(params: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
     roster_file = params.get("roster")
     roster_dir = params.get("roster_dir")
 
-    # Validation order mirrors the CLI exactly: roster, then window, then
-    # gap/gate. A request with two faults must name the same fault on every
-    # surface, or "same code for the same request" is only true for
-    # single-fault requests.
+    # Validation order mirrors the CLI exactly: roster, then each entry's
+    # scope, then window, then gap/gate. Scope is checked BEFORE the window
+    # (the CLI resolves scope first) — a request with two faults must name
+    # the same fault on every surface, or "same code for the same request"
+    # is only true for single-fault requests. It is still validated again
+    # per entry in `_audit_one`; resolution is deterministic, so the second
+    # pass cannot disagree with the first.
     try:
         roster = resolve_roster(roster_file, roster_dir)
     except OptionError as exc:
         return 400, {"error": _err(exc.code, exc.detail)}
+
+    for entry in entries:
+        try:
+            resolve_scope(entry)
+        except OptionError as exc:
+            return 400, {"error": _err(exc.code, exc.detail)}
 
     # Shared window bounds (request-level).
     try:
@@ -334,6 +343,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         if self.path not in ("/api/audit", "/api/evidence", "/api/coverage"):
+            # The declared body is never read, so it stays in the socket —
+            # with keep-alive the remainder would be parsed as the next
+            # request line and swallow the client's following request.
+            # Same disposition as the 413 branch below: answer, then close.
+            self.close_connection = True
             self._json(404, {"error": _err("not-found", self.path)})
             return
         try:

@@ -153,7 +153,13 @@ def build_report(commits: List[CommitInfo],
         for t in c.trailers:
             for ln in t.raw.split("\n"):
                 trailer_lines.add(ln.strip())
-        body_hits = [ln.strip() for ln in c.message.splitlines()
+        # The same line splitting `parse_trailer_block` uses — splitlines()
+        # also breaks on \v, \x1c-\x1e, U+2028 …, so a body line holding a
+        # U+2028 used to be cut into a phantom "Co-Authored-By:" line and
+        # produce a false trailer-in-body finding.
+        message_lines = c.message.replace("\r\n", "\n").replace("\r", "\n")\
+            .split("\n")
+        body_hits = [ln.strip() for ln in message_lines
                      if COAUTHOR_LINE_RE.match(ln)
                      and ln.strip() not in trailer_lines]
         if body_hits:

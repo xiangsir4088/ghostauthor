@@ -206,7 +206,16 @@ def _period_key(ts: int) -> str:
 
 
 def _ratio(n: int, total: int) -> float:
-    return round(n / total, 6) if total else 0.0
+    """The coverage ratio — the EXACT float, same definition as
+    `engine.compute_ratio`.
+
+    Rounding used to happen here (to 6 places), which made the ROUNDED
+    value a second definition of the ratio and put it into the band
+    boundary comparisons: 7 999 999 / 10 000 000 rounds to 0.8 and read
+    as "adopted" although the exact ratio is below it. Rounding is the
+    renderers' job, as it already is for the audit's `ai_ratio`.
+    """
+    return n / total if total else 0.0
 
 
 def _adoption_band(ratio: float) -> str:
@@ -255,22 +264,32 @@ def build_coverage(commits: List[CommitInfo], roster: Roster,
         if bucket == BUCKET_AGENT:
             signed_ts.append(c.authored_at)
             period["agent"] += 1
-            continue
 
-        if bucket == BUCKET_COSIGNED:
-            # A real signature the roster does not claim: cheapest fix, so
-            # report each distinct trailer once with its commit count.
+        if bucket != BUCKET_UNSIGNED:
+            # An unrecognized signature is reported from EVERY commit that
+            # carries one — not only when the whole bucket is `cosigned`.
+            # A commit signed by a known agent AND an unknown party used to
+            # hide the unknown party completely, and "does the roster claim
+            # every signature on this commit?" is exactly what this
+            # diagnosis exists to answer. Distinct trailers are counted
+            # once per commit (a duplicated trailer line is one signature
+            # on one commit, not two).
+            unmatched_in_commit: set = set()
             for t in c.trailers:
                 if roster.match_detail(t.name, t.email_domain) is not None:
                     continue
                 key = t.raw.strip()
+                if key in unmatched_in_commit:
+                    continue
+                unmatched_in_commit.add(key)
                 entry = unmatched.setdefault(
                     key, {"name": t.name, "domain": t.email_domain,
                           "commits": 0, "shas": []})
                 entry["commits"] += 1
                 if len(entry["shas"]) < 5:
                     entry["shas"].append(c.sha)
-            continue
+            if bucket == BUCKET_COSIGNED:
+                continue
 
         # Unsigned: look for a literal marker left by a known tool. This is
         # a hint about *why* the trailer is missing, never an attribution.

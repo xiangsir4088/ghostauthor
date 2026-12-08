@@ -14,6 +14,7 @@ trailers.
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from typing import List, Optional, Tuple
@@ -36,7 +37,11 @@ RECORD_SEP = "\x1e"
 # So: split on RECORD_START first (one segment per commit), then split each
 # segment on RECORD_SEP: head is the first part, numstat the last, and the
 # message is everything between (a message containing RECORD_SEP re-joins
-# losslessly). A message containing RECORD_START is pathological: rejected.
+# losslessly). A message containing RECORD_START corrupts the framing —
+# which is why `iter_commits` cross-checks the parsed record count against
+# `git rev-list --count` for the same refspec: a message crafted with the
+# framing bytes can otherwise splice a phantom commit into the report, and
+# a phantom is a wrong answer that looks right.
 _LOG_FORMAT = (RECORD_START + "%H" + FIELD_SEP + "%P" + FIELD_SEP +
                "%an" + FIELD_SEP + "%ae" + FIELD_SEP + "%at" + FIELD_SEP +
                RECORD_SEP + "%B" + RECORD_SEP)
@@ -58,6 +63,48 @@ class GitError(RuntimeError):
         self.code = code
 
 
+# The GIT_* variables that would REDIRECT the git call away from the
+# `-C <path>` repository this tool asked about, or pollute the stderr the
+# error classifier reads. Identity variables (GIT_AUTHOR_*,
+# GIT_COMMITTER_*) are deliberately NOT stripped: the amend write path is
+# documented to take the committer identity from the caller's environment,
+# and a hook that signs commits legitimately runs under one.
+_GIT_ENV_BLOCKLIST = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+                      "GIT_OBJECT_DIRECTORY",
+                      "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR",
+                      "GIT_PREFIX", "GIT_NAMESPACE", "GIT_QUARANTINE_PATH",
+                      "GIT_CONFIG", "GIT_TRACE", "GIT_DISCOVERY_ACROSS_"
+                      "FILESYSTEM")
+
+
+def _git_env() -> dict:
+    """A pinned environment for every git subprocess — ONE definition.
+
+    Two hazards live in the inherited environment, both of which change
+    the ANSWER rather than failing it:
+
+    - repository-redirecting variables (`GIT_DIR`, `GIT_WORK_TREE`, …)
+      outrank the `-C <path>` discovery this tool relies on. A commit-msg
+      hook's environment carries `GIT_DIR`, so an audit run from inside
+      one silently read a DIFFERENT repository than the path it was given
+      — a confident report about the wrong commits. Those are stripped.
+    - git translates its fatal messages (gettext); the error classifier
+      below matches on the English phrasings. Under a translated locale
+      the same input slid to the catch-all `git-failed` code, so the same
+      repository state produced different error codes on different
+      machines. `LC_ALL`/`LANGUAGE` pinned to `C` keep the classification
+      deterministic.
+
+    Everything else (PATH, HOME, TEMP, SystemRoot, identity variables,
+    …) passes through untouched.
+    """
+    env = {k: v for k, v in os.environ.items()
+           if not k.upper().startswith(_GIT_ENV_BLOCKLIST)}
+    env["LC_ALL"] = "C"
+    env["LANGUAGE"] = "C"
+    return env
+
+
 def _run_git(args: List[str]) -> str:
     try:
         # git's output encoding follows i18n.logOutputEncoding and non-ASCII
@@ -67,7 +114,7 @@ def _run_git(args: List[str]) -> str:
             ["git", "-c", "i18n.logOutputEncoding=UTF-8",
              "-c", "core.quotepath=false", *args],
             capture_output=True, text=True, encoding="utf-8",
-            errors="replace", check=False)
+            errors="replace", check=False, env=_git_env())
     except FileNotFoundError:
         raise GitError("git-missing", "git executable not found on PATH")
     if proc.returncode != 0:
@@ -265,6 +312,30 @@ def _parse_log(out: str) -> List[CommitInfo]:
     return commits
 
 
+def _check_record_count(commits: List[CommitInfo], repo_path: str,
+                        refspec_args: List[str]) -> None:
+    """Parsed records must equal git's own commit count for the refspec.
+
+    The framing separators are control bytes a commit message may carry;
+    if one splits a record, the parse can splice in a PHANTOM commit (or
+    truncate the real one's message). The count cross-check turns that
+    silent corruption into `malformed-output`: same refspec, same commits,
+    so any disagreement is framing damage, never repository state.
+    """
+    out = _run_git(["-C", str(repo_path), "rev-list", "--count",
+                    *refspec_args])
+    try:
+        expected = int(out.strip())
+    except ValueError:
+        raise GitError("malformed-output",
+                       "unparsable commit count from git") from None
+    if len(commits) != expected:
+        raise GitError(
+            "malformed-output",
+            f"framing corruption: parsed {len(commits)} records but git "
+            f"counts {expected} commits for this scope")
+
+
 def iter_commits(repo_path: str, all_refs: bool = False,
                  ref: Optional[str] = None,
                  base: Optional[str] = None) -> List[CommitInfo]:
@@ -297,6 +368,8 @@ def iter_commits(repo_path: str, all_refs: bool = False,
             "--format=" + _LOG_FORMAT, "--no-show-signature", refspec]
     out = _run_git(args)
     commits = _parse_log(out)
+    _check_record_count(commits, str(repo_path),
+                        ["--all"] if all_refs else [refspec])
     if not commits:
         raise GitError("no-commits")
     return commits
@@ -332,7 +405,8 @@ def get_commit(repo_path: str, sha: str) -> CommitInfo:
         ["git", "-c", "i18n.logOutputEncoding=UTF-8",
          "-c", "core.quotepath=false", "-C", str(repo_path), "cat-file",
          "-e", sha + "^{commit}"],
-        capture_output=True, text=True, encoding="utf-8", errors="replace")
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        env=_git_env())
     if proc.returncode != 0:
         err = (proc.stderr or proc.stdout).strip()
         # The same real-world states _run_git classifies for the audit:
@@ -344,4 +418,8 @@ def get_commit(repo_path: str, sha: str) -> CommitInfo:
                        f"{sha[:12]} is not a commit in this repository")
     out = _run_git(["-C", str(repo_path), "log", "-1", "--numstat",
                     "--format=" + _LOG_FORMAT, "--no-show-signature", sha])
-    return _parse_log(out)[0]
+    parsed = _parse_log(out)
+    if len(parsed) != 1:
+        raise GitError("malformed-output",
+                       "framing corruption: one sha must parse as one record")
+    return parsed[0]

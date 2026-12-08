@@ -205,9 +205,11 @@ def _parse_iso(value: str) -> datetime:
 
     Shapes: `YYYY-MM-DD`, optionally followed by `T` or a space and
     `HH:MM[:SS[.ffffff]]`, optionally followed by `Z` or a `±HH:MM`
-    offset. A naive value is UTC (the documented rule).
+    offset. A naive value is UTC (the documented rule). fullmatch, not
+    `$`: Python's `$` also matches just before a trailing newline, and
+    `"2026-01-01\\n"` would have been accepted with the newline dropped.
     """
-    m = _ISO_RE.match(value)
+    m = _ISO_RE.fullmatch(value)
     if m is None:
         raise ValueError(f"not an accepted ISO 8601 instant: {value!r}")
     clock = m.group("time") or "00:00:00"
@@ -228,9 +230,9 @@ def _parse_iso(value: str) -> datetime:
 
 
 def parse_window_value(value: str) -> int:
-    """Deterministic window-bound parsing: epoch seconds, YYYY-MM-DD
-    (UTC midnight) or ISO 8601 datetime. Naive datetimes are UTC. No
-    wall clock is involved — the bound is pure data.
+    """Deterministic window-bound parsing: non-negative epoch seconds,
+    YYYY-MM-DD (UTC midnight) or ISO 8601 datetime. Naive datetimes are
+    UTC. No wall clock is involved — the bound is pure data.
 
     Lives here (pure, no IO) so both the CLI and the web transport share
     exactly one parser — the boundary semantics are defined in one place.

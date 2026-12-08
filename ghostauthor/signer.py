@@ -165,11 +165,19 @@ def plan_sign(message: str, roster: Roster, agent: AgentRule) -> Tuple[str, str,
 def apply_sign(repo_path: str, new_message: str) -> str:
     """Execute the single write: `git commit --amend` with the new message.
 
+    `--cleanup=verbatim` pins the write path's own promise — the message
+    is amended byte-for-byte, with only the trailer appended. git's
+    default non-interactive cleanup (`whitespace`, or a user's
+    `commit.cleanup` config) strips trailing whitespace, squeezes blank
+    lines and can delete `#` lines, silently rewriting history the dry-
+    run preview promised not to touch.
+
     Author identity/date are preserved by git; the committer identity comes
     from the caller's existing git configuration (this tool handles no
     credentials). Returns the new HEAD sha.
     """
-    _run_git(["-C", str(repo_path), "commit", "--amend", "-m", new_message])
+    _run_git(["-C", str(repo_path), "commit", "--amend",
+              "--cleanup=verbatim", "-m", new_message])
     return _run_git(["-C", str(repo_path), "rev-parse", "HEAD"]).strip()
 
 
@@ -255,7 +263,8 @@ def _hook_script(python: str, pkg_parent: Path, agent_id: str,
     when the commit happens in another checkout. `roster_arg` is
     ("--roster", path) / ("--roster-dir", dir) / None for the builtin.
     """
-    roster_part = f" {roster_arg[0]} '{roster_arg[1]}'" if roster_arg else ""
+    roster_part = (f" {roster_arg[0]} {_sh_quote(roster_arg[1])}"
+                   if roster_arg else "")
     lines = [
         "#!/bin/sh",
         f"{HOOK_MARKER} -- installed by `ghostauthor install-hook` "

@@ -141,13 +141,21 @@ def read_repo_list(list_path: str) -> List[Path]:
     except OSError as exc:
         raise ValueError(f"portfolio-list-unreadable: {exc}") from exc
     out: List[Path] = []
+    seen: set = set()
     for line in text.splitlines():
         entry = line.strip()
         if not entry or entry.startswith("#"):
             continue
         candidate = Path(entry)
-        out.append((candidate if candidate.is_absolute()
-                    else p.parent / candidate).resolve())
+        resolved = (candidate if candidate.is_absolute()
+                    else p.parent / candidate).resolve()
+        # Keep the first occurrence: the same repository listed twice
+        # (directly and via `./`) would be scanned twice and double-weight
+        # every one of its commits in the aggregate.
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        out.append(resolved)
     if not out:
         raise ValueError(f"portfolio-list-empty: {list_path} lists no paths")
     return out

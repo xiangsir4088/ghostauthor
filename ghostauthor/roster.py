@@ -156,7 +156,9 @@ def validate_roster(raw: object, source: str = "<builtin>") -> Roster:
             raise _fail("roster-agent-type", f"{where}: expected an object")
 
         agent_id = entry.get("id")
-        if not isinstance(agent_id, str) or not _ID_RE.match(agent_id):
+        # fullmatch, not match: Python's `$` also matches just before a
+        # trailing newline, so `"claude\n"` used to slip through as an id.
+        if not isinstance(agent_id, str) or _ID_RE.fullmatch(agent_id) is None:
             raise _fail("roster-agent-id",
                         f"{where}: id must be a string matching {_ID_RE.pattern}")
         if agent_id in seen:
@@ -206,6 +208,16 @@ def validate_roster(raw: object, source: str = "<builtin>") -> Roster:
             if not isinstance(name, str) or not name.strip():
                 raise _fail("roster-signing-name",
                             f"{where}.signing.name: non-empty string required")
+            # The write side renders the trailer as
+            # `Co-Authored-By: {name} <{email}>`; a name containing `<`, `>`
+            # or a newline would produce a trailer the read side cannot
+            # parse back (or worse, a two-line message) — the round-trip
+            # constraint must hold at signing time, not fail at read time.
+            if any(ch in name for ch in "<>\n\r"):
+                raise _fail(
+                    "roster-signing-name",
+                    f"{where}.signing.name: must not contain '<', '>' "
+                    f"or newlines ({name!r})")
             email = signing_raw.get("email")
             if not isinstance(email, str) or not email.strip():
                 raise _fail("roster-signing-email",

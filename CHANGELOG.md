@@ -9,6 +9,113 @@ The read-side JSON contract is frozen (`schema_version` 1, see
 a rename, deletion or semantic change bumps it. The write path is opt-in and
 additive in every release below — no repository is ever signed by default.
 
+## [1.8.1] — 2026-12-07
+
+**A deep-review round: every finding is a wrong answer that used to look
+right — now it is a rejection, a pinned byte, or a named fault.**
+
+### Fixed
+- **A caller's `GIT_DIR` can no longer hijack the audit.** A commit-msg
+  hook's environment carries `GIT_DIR`, which outranks the `-C <path>`
+  discovery every git call relies on: an audit run from inside one
+  silently read a DIFFERENT repository than the path it was given — a
+  confident report about the wrong commits. Repository-redirecting
+  `GIT_*` variables are now stripped at the one place every git
+  subprocess is built (`gitparse._git_env`); identity variables
+  (`GIT_AUTHOR_*`, `GIT_COMMITTER_*`) deliberately pass through, because
+  the amend write path is documented to take its committer identity from
+  the caller's environment.
+- **Error classification no longer depends on the message language.**
+  git translates its fatal messages (gettext), so under a translated
+  locale the same input slid past the English phrasings the classifier
+  matches and into the catch-all `git-failed`. `LC_ALL`/`LANGUAGE` are
+  pinned to `C`: the same repository state now produces the same error
+  code on every machine.
+- **A commit message crafted with the framing bytes can no longer splice
+  a phantom commit into the report.** The parsed record count is now
+  cross-checked against `git rev-list --count` for the same refspec
+  (single-sha reads must parse as exactly one record); any disagreement
+  is `malformed-output`, never a silent count.
+- **`--out` failures carry the exit-code contract.** An unwritable
+  output path used to escape as an OSError traceback with exit 1; it is
+  now `output-write-failed` with exit 2, like every other environment
+  error.
+- **The write path amends byte-for-byte.** `git commit --amend` now
+  runs with `--cleanup=verbatim`: git's default non-interactive cleanup
+  (or a user's `commit.cleanup`) used to strip trailing whitespace,
+  squeeze blank lines and delete `#` lines that the dry-run preview
+  promised not to touch.
+- **An install-hook selftest can no longer produce a broken hook.** The
+  generated hook script quoted the roster path by hand; a path
+  containing a single quote (legal on POSIX and Windows) broke the sh
+  script at every commit. The path now goes through the same `_sh_quote`
+  as every other value in the script.
+- **The evidence bundle's manifest is canonical LF everywhere.** It was
+  written through text mode, which translates `\n` to CRLF on Windows —
+  the one file in the bundle that broke cross-platform byte
+  reproducibility. The manifest also labels the sha list honestly:
+  explicit shas keep `input order`, a scan keeps `report order`.
+- **A timestamp beyond year 9999 no longer crashes the evidence text
+  renderer.** git accepts such author dates; `datetime.fromtimestamp`
+  raised, escaping as exit 1. The instant now renders as its raw epoch.
+
+### Changed
+- **Empty option values are rejections, not fallbacks.** `--ref=` / a
+  JSON `ref: ""` used to collapse silently to another scope (`--all
+  --ref=` scanned every ref and reported "all"; `--roster ""` quietly
+  audited with the builtin roster). Both are now `ref-invalid` /
+  `roster-invalid` request errors, on every surface.
+- **Window bounds are checked, not coerced, and ordered once.** A JSON
+  `since: 123` (int) used to be stringified; non-string bounds are now
+  `window-bound-invalid`. `since >= until` is rejected at resolve time
+  (`resolve_window`) — which also means a portfolio with an inverted
+  window reports `window-invalid` instead of the misleading
+  `portfolio-empty`.
+- **MCP: a path is checked, never guessed.** `{"path": ""}` used to be
+  truthiness-defaulted into an audit of the server's own working
+  directory; an empty or non-string path is now `missing-path`, the web
+  transport's code for the same request.
+- **MCP: one bad byte cannot end the session.** A non-UTF-8 line on
+  stdin raised `UnicodeDecodeError` outside the JSON handling and killed
+  the server; bytes are now read and decoded leniently, and a closed
+  output pipe exits quietly.
+- **Web: option faults are request-level, in the CLI's order.** Scope is
+  validated before the window (a dual-fault request names the same fault
+  the CLI names), and a scope/window fault rejects the whole request
+  with 400 instead of landing inside one entry's result. Per-repository
+  facts (not-a-repo, window-empty) remain per-entry.
+- **Web: a POST to an unknown path closes the connection.** The declared
+  body used to stay in the socket and, with keep-alive, be parsed as the
+  next request line — swallowing the client's following request.
+- **coverage: the ratio is the exact float.** The 6-digit rounding used
+  to participate in the adoption-band boundaries (7 999 999 / 10 000 000
+  read as "adopted"); rounding is the renderers' job, as for the audit's
+  `ai_ratio`. `coverage_ratio` in JSON is now exact (no schema bump).
+- **coverage: an unrecognized signature is diagnosed on every commit
+  that carries one.** A commit signed by a known agent AND an unknown
+  party used to hide the unknown party completely; duplicated trailer
+  lines now count one commit once.
+- **The builtin roster unshadows `gpt`.** `codex` claimed the whole
+  `openai.com` domain and came first in file order, so a trailer named
+  `GPT-…` with an OpenAI address was attributed to codex and gpt's
+  declared `^GPT\b` identity was dead for its own domain. gpt is now
+  checked first with its `^GPT\b` name pattern; codex keeps the domain
+  for non-GPT names and its signing round-trip.
+- **Determinism details: a roster id or a window bound with a trailing
+  newline is rejected (fullmatch instead of Python's `$`); a signing
+  name containing `<`, `>` or a newline is rejected at load time (the
+  trailer it would produce cannot round-trip); markdown escapes pipes
+  and code-span delimiters so an author name or a folded trailer cannot
+  break the brief; the text renderer keeps one line per finding; SARIF
+  renders `history-shallow` as a repository-level result with no commit
+  location; `--help` lists the subcommands; a repo list with the same
+  repository twice is deduplicated instead of double-weighting it.
+
+### Added
+- **34 closure tests** (`tests/test_closure.py`, C1–C7): each fix above
+  is pinned by a test that fails on the pre-fix tree. **429 tests /
+  verify 28 steps green.**
+
 ## [1.8.0] — 2026-11-29
 
 **A truncated ledger says so, and a value that is not a SHA never reaches

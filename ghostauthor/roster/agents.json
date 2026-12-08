@@ -9,17 +9,17 @@
       "signing": {"name": "Claude", "email": "noreply@anthropic.com"}
     },
     {
+      "id": "gpt",
+      "display_name": "GPT (OpenAI)",
+      "name_patterns": ["^GPT\\b"],
+      "email_domains": []
+    },
+    {
       "id": "codex",
       "display_name": "Codex (OpenAI)",
       "name_patterns": ["^Codex\\b", "^OpenAI Codex\\b"],
       "email_domains": ["openai.com"],
       "signing": {"name": "OpenAI Codex", "email": "noreply@openai.com"}
-    },
-    {
-      "id": "gpt",
-      "display_name": "GPT (OpenAI)",
-      "name_patterns": ["^GPT\\b", "^OpenAI\\b"],
-      "email_domains": []
     },
     {
       "id": "gemini",

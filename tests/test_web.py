@@ -129,12 +129,14 @@ class WebAPITests(unittest.TestCase):
         self.assertEqual(r["status"], 422)
         self.assertEqual(r["error"]["code"], "no-commits")
 
-    def test_ref_conflict_is_per_entry_400(self):
+    def test_ref_conflict_is_request_level_400(self):
+        # Scope is a request-level option (same as the CLI's exit 2), so a
+        # scope conflict rejects the whole request instead of landing
+        # inside one entry.
         st, body = handle_audit({"entries": [
             {"path": str(self.mixed), "all_refs": True, "ref": "main"}]})
-        r = body["results"][0]
-        self.assertEqual(r["status"], 400)
-        self.assertEqual(r["error"]["code"], "ref-conflict")
+        self.assertEqual(st, 400)
+        self.assertEqual(body["error"]["code"], "ref-conflict")
 
     def test_window_empty_is_per_entry_400(self):
         st, body = self.audit(since="2999-01-01")
@@ -146,12 +148,14 @@ class WebAPITests(unittest.TestCase):
         self.assertEqual(r["error"]["code"], "window-empty")
         self.assertIn("window", r["error"]["detail"])
 
-    def test_window_inverted_is_per_entry_400(self):
+    def test_window_inverted_is_request_level_400(self):
+        # since >= until is a fault of the REQUEST, not of the repository:
+        # it is rejected at the top level, naming the same window-invalid
+        # code the CLI exits 2 with.
         st, body = self.audit(since="2026-06-01", until="2026-01-01")
-        r = body["results"][0]
-        self.assertEqual(r["status"], 400)
-        self.assertEqual(r["error"]["code"], "window-invalid")
-        self.assertIn("since", r["error"]["detail"])
+        self.assertEqual(st, 400)
+        self.assertEqual(body["error"]["code"], "window-invalid")
+        self.assertIn("since", body["error"]["detail"])
 
     # ---- request-level errors: the whole request is 400 ----
 

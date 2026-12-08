@@ -118,9 +118,16 @@ def render_evidence_json(commits: List[CommitInfo], roster: Roster) -> str:
 
 def _iso(ts: int) -> str:
     """Deterministic UTC rendering of an authored_at epoch (no wall
-    clock: the instant comes from the commit itself)."""
-    return datetime.fromtimestamp(ts, tz=timezone.utc).strftime(
-        "%Y-%m-%dT%H:%M:%SZ")
+    clock: the instant comes from the commit itself). An epoch beyond the
+    platform's datetime range — git accepts author dates past year 9999,
+    and `datetime.fromtimestamp` raises on them — renders as its raw
+    integer instead of crashing the text renderer with exit 1.
+    """
+    try:
+        return datetime.fromtimestamp(ts, tz=timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ")
+    except (ValueError, OverflowError, OSError):
+        return str(ts)
 
 
 def render_evidence_text(commits: List[CommitInfo], roster: Roster) -> str:
@@ -167,6 +174,10 @@ def build_bundle(repo_path: str, scope: str, window_desc: str,
         files[f"roster/{f.name}"] = f.read_bytes()
     files["report.json"] = report_json.encode("utf-8")
     files["evidence.json"] = evidence_json.encode("utf-8")
+    # Explicit shas keep INPUT order (the caller named them); a scan is
+    # sorted by (authored_at, sha) — the report's order. The label must
+    # not claim "report order" for a list it did not sort.
+    order_desc = "input order" if scope == "sha-list" else "report order"
     lines = [
         "ghostauthor-bundle v1",
         f"tool: ghostauthor {__version__}",
@@ -174,7 +185,7 @@ def build_bundle(repo_path: str, scope: str, window_desc: str,
         f"scope: {scope}",
         f"window: {window_desc}",
         f"commits: {len(commits)}",
-        "commit shas (report order):",
+        f"commit shas ({order_desc}):",
     ]
     lines += [f"  {c.sha}" for c in commits]
     lines.append("roster files:")

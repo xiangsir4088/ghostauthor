@@ -488,8 +488,12 @@ function buildPayload(){
   }
   return {
     entries: entries,
-    since: $('#since').value || null,
-    until: $('#until').value || null,
+    // datetime-local is the browser's LOCAL wall clock; the backend's
+    // documented rule reads a naive value as UTC, so it is converted to a
+    // UTC instant here — a user at UTC+8 filtering "from Jan 1" used to
+    // silently get an 8-hour offset.
+    since: $('#since').value ? new Date($('#since').value).toISOString() : null,
+    until: $('#until').value ? new Date($('#until').value).toISOString() : null,
     session_gap_minutes: $('#gap').value !== '' ? Number($('#gap').value) : 360,
     max_ai_ratio: $('#ratio').value !== '' ? Number($('#ratio').value) : null,
     roster: $('#roster').value.trim() || null,

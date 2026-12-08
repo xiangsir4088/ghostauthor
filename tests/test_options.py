@@ -298,8 +298,11 @@ class SurfaceParityTests(unittest.TestCase):
 
         st, body = handle_audit({"entries": [
             {"path": str(self.mixed), "all": True, "ref": "main"}]})
-        self.assertEqual(st, 200)
-        self.assertEqual(body["results"][0]["error"]["code"], "ref-conflict")
+        # Scope is a REQUEST-level option on every surface: the CLI exits 2
+        # with ref-conflict, so the web transport rejects the whole request
+        # with the same code instead of burying it inside an entry.
+        self.assertEqual(st, 400)
+        self.assertEqual(body["error"]["code"], "ref-conflict")
 
         st, body = handle_coverage({"path": str(self.mixed),
                                     "all": True, "ref": "main"})
@@ -354,10 +357,10 @@ class OptionTypeTests(unittest.TestCase):
     def test_string_boolean_is_rejected_not_coerced(self):
         st, body = handle_audit({"entries": [{"path": str(self.mixed),
                                               "all": "false"}]})
-        self.assertEqual(st, 200)  # per-entry failure, request is well-formed
-        self.assertEqual(body["results"][0]["status"], 400)
-        self.assertEqual(body["results"][0]["error"]["code"],
-                         "scope-invalid")
+        # Request-level now: a mistyped scope is rejected up front, the
+        # same way the CLI rejects it, not as a per-entry failure.
+        self.assertEqual(st, 400)
+        self.assertEqual(body["error"]["code"], "scope-invalid")
 
         st, body = handle_coverage({"path": str(self.mixed), "all": "false"})
         self.assertEqual((st, body["error"]["code"]), (400, "scope-invalid"))
@@ -377,8 +380,8 @@ class OptionTypeTests(unittest.TestCase):
     def test_non_string_ref_is_a_400_not_a_500(self):
         st, body = handle_audit({"entries": [{"path": str(self.mixed),
                                               "ref": 123}]})
-        self.assertEqual(body["results"][0]["status"], 400)
-        self.assertEqual(body["results"][0]["error"]["code"], "ref-invalid")
+        self.assertEqual(st, 400)
+        self.assertEqual(body["error"]["code"], "ref-invalid")
 
         st, body = handle_evidence({"path": str(self.mixed), "ref": 123})
         self.assertEqual((st, body["error"]["code"]), (400, "ref-invalid"))
@@ -416,8 +419,11 @@ class OptionTypeTests(unittest.TestCase):
                          (400, "gate-limit-invalid"))
 
     def test_scope_label_is_only_built_after_validation(self):
-        # A rejected entry must not carry a rendered ref label: that is a
-        # half-answer, and a reader could take it as the scope actually used.
+        # A rejected scope must not render a ref label: that is a
+        # half-answer, and a reader could take it as the scope actually
+        # used. The validation rejects the whole request up front.
         st, body = handle_audit({"entries": [{"path": str(self.mixed),
                                               "ref": 123}]})
-        self.assertIsNone(body["results"][0]["ref"])
+        self.assertEqual(st, 400)
+        self.assertNotIn("results", body)
+        self.assertEqual(body["error"]["code"], "ref-invalid")
