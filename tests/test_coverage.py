@@ -18,7 +18,7 @@ import json
 import unittest
 
 from ghostauthor.coverage import (build_coverage, render_coverage_json,
-                                  render_coverage_text)
+                                  render_coverage_text, _period_key)
 from ghostauthor.models import CommitInfo, Trailer
 from ghostauthor.roster import builtin_roster_path, load_roster
 
@@ -147,6 +147,19 @@ class InvariantTests(unittest.TestCase):
         cov = build_coverage(self._mixed(), ROSTER)
         self.assertEqual([p.period for p in cov.by_period], ["2026-W01"])
         self.assertEqual(cov.by_period[0].commits, 3)
+
+    def test_epoch_beyond_datetime_range_falls_back_not_crashes(self):
+        """git accepts author dates past year 9999; the period key must
+        render the raw epoch instead of raising (same guard as
+        `evidence._iso`)."""
+        beyond = 262046000000  # year 10296, outside datetime range on 32-bit clocks
+        try:
+            key = _period_key(beyond)
+        except (ValueError, OverflowError, OSError):
+            self.fail("_period_key raised on an out-of-range epoch")
+        self.assertTrue(key.startswith("raw:") or "-W" in key)
+        # the in-range path still yields ISO weeks
+        self.assertEqual(_period_key(T0), "2026-W01")
 
     def test_window_semantics_match_the_audit(self):
         commits = self._mixed()  # T0, T0+DAY, T0+2*DAY

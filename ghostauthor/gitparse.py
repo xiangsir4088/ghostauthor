@@ -401,23 +401,22 @@ def get_commit(repo_path: str, sha: str) -> CommitInfo:
     if _SHA_RE.fullmatch(sha) is None:
         raise ValueError(
             f"sha-invalid: {sha!r} is not a sha (1-64 hex characters)")
-    proc = subprocess.run(
-        ["git", "-c", "i18n.logOutputEncoding=UTF-8",
-         "-c", "core.quotepath=false", "-C", str(repo_path), "cat-file",
-         "-e", sha + "^{commit}"],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
-        env=_git_env())
-    if proc.returncode != 0:
-        err = (proc.stderr or proc.stdout).strip()
-        # The same real-world states _run_git classifies for the audit:
-        # a missing or non-repository path is `not-a-repo`, never a
-        # claim about the sha.
-        if "cannot change to" in err or "not a git repository" in err:
-            raise GitError("not-a-repo", err)
-        raise GitError("sha-unknown",
-                       f"{sha[:12]} is not a commit in this repository")
-    out = _run_git(["-C", str(repo_path), "log", "-1", "--numstat",
-                    "--format=" + _LOG_FORMAT, "--no-show-signature", sha])
+    try:
+        out = _run_git(["-C", str(repo_path), "log", "-1", "--numstat",
+                        "--format=" + _LOG_FORMAT, "--no-show-signature", sha])
+    except GitError as exc:
+        # ONE git call answers both questions: _run_git classifies a missing
+        # or non-repository path as `not-a-repo` (never a claim about the
+        # sha), and an unrecognized revision is `sha-unknown` — the same
+        # states the previous separate `cat-file` existence probe used to
+        # answer, at half the subprocess cost.
+        if ("unknown revision" in str(exc)
+                or "ambiguous argument" in str(exc)
+                or "bad object" in str(exc)):
+            raise GitError(
+                "sha-unknown",
+                f"{sha[:12]} is not a commit in this repository") from None
+        raise
     parsed = _parse_log(out)
     if len(parsed) != 1:
         raise GitError("malformed-output",

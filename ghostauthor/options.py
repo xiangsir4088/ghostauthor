@@ -78,6 +78,20 @@ def split_code(message: str) -> Tuple[str, str]:
     return "value-error", message
 
 
+def check_repo_path(path: Any) -> str:
+    """A provided repository path — checked, never guessed.
+
+    Only a non-empty string is a path. The truthiness default this replaces
+    turned ``""``, ``0`` and ``[]`` into a silent audit of the server's own
+    cwd — a confident answer to a question nobody asked. Absent-path
+    defaults (the MCP transport's ``.``) belong to the caller; this validates
+    a value the request actually carried.
+    """
+    if not isinstance(path, str) or not path:
+        raise OptionError("missing-path", "path must be a non-empty string")
+    return path
+
+
 @dataclass(frozen=True)
 class Scope:
     """Which commits are in scope: all refs, one ref, or a two-branch range.

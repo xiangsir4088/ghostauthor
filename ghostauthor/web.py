@@ -27,9 +27,9 @@ from .coverage import build_coverage, render_coverage_json
 from .engine import DEFAULT_SESSION_GAP_MINUTES, build_report
 from .evidence import render_evidence_json, select_evidence_commits
 from .gitparse import GitError, flag_shallow_history, iter_commits
-from .options import (OptionError, resolve_gate, resolve_roster,
-                      resolve_scope, resolve_session_gap, resolve_window,
-                      split_code)
+from .options import (OptionError, check_repo_path, resolve_gate,
+                      resolve_roster, resolve_scope, resolve_session_gap,
+                      resolve_window, split_code)
 from .report import render_json
 from .roster import Roster
 
@@ -197,9 +197,10 @@ def handle_evidence(params: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
       404  not-a-repo   — nothing to audit there
       422  no-commits / sha-unknown — well-formed request, nothing to show
     """
-    path = params.get("path")
-    if not path:
-        return 400, {"error": _err("missing-path", "path is required")}
+    try:
+        path = check_repo_path(params.get("path"))
+    except OptionError as exc:
+        return 400, {"error": _err(exc.code, exc.detail)}
 
     shas = params.get("shas")
     if shas is not None:
@@ -260,9 +261,10 @@ def handle_coverage(params: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
       404  not-a-repo
       422  no-commits — well-formed request, nothing to diagnose
     """
-    path = params.get("path")
-    if not path:
-        return 400, {"error": _err("missing-path", "path is required")}
+    try:
+        path = check_repo_path(params.get("path"))
+    except OptionError as exc:
+        return 400, {"error": _err(exc.code, exc.detail)}
 
     # Same order as the CLI: roster, scope, window.
     try:

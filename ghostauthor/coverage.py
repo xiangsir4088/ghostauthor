@@ -200,8 +200,16 @@ class Coverage:
 
 
 def _period_key(ts: int) -> str:
-    """ISO week in UTC. Deterministic: derived from the commit, not a clock."""
-    iso = datetime.fromtimestamp(ts, timezone.utc).isocalendar()
+    """ISO week in UTC. Deterministic: derived from the commit, not a clock.
+    An epoch beyond the platform's datetime range — git accepts author
+    dates past year 9999, and `datetime.fromtimestamp` raises on them —
+    falls back to the raw epoch instead of crashing the run with exit 1
+    (same guard as `evidence._iso`).
+    """
+    try:
+        iso = datetime.fromtimestamp(ts, timezone.utc).isocalendar()
+    except (ValueError, OverflowError, OSError):
+        return f"raw:{ts}"
     return f"{iso[0]:04d}-W{iso[1]:02d}"
 
 
@@ -248,7 +256,7 @@ def build_coverage(commits: List[CommitInfo], roster: Roster,
     signed_ts: List[int] = []
 
     for c in ordered:
-        bucket, _matched, _per = attribute_commit(c, roster)
+        bucket, _matched, per = attribute_commit(c, roster)
         buckets[bucket] += 1
 
         row = authors.setdefault(
@@ -275,8 +283,8 @@ def build_coverage(commits: List[CommitInfo], roster: Roster,
             # once per commit (a duplicated trailer line is one signature
             # on one commit, not two).
             unmatched_in_commit: set = set()
-            for t in c.trailers:
-                if roster.match_detail(t.name, t.email_domain) is not None:
+            for t, (rule, _reason) in zip(c.trailers, per):
+                if rule is not None:
                     continue
                 key = t.raw.strip()
                 if key in unmatched_in_commit:

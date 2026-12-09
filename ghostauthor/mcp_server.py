@@ -39,8 +39,9 @@ from .coverage import build_coverage, render_coverage_json
 from .engine import DEFAULT_SESSION_GAP_MINUTES, build_report
 from .evidence import render_evidence_json, select_evidence_commits
 from .gitparse import GitError, flag_shallow_history, iter_commits
-from .options import (OptionError, Scope, resolve_gate, resolve_roster,
-                      resolve_scope, resolve_session_gap, resolve_window)
+from .options import (OptionError, Scope, check_repo_path, resolve_gate,
+                      resolve_roster, resolve_scope, resolve_session_gap,
+                      resolve_window)
 from .report import render_json
 
 PROTOCOL_VERSION = "2025-03-26"
@@ -68,16 +69,13 @@ def _request_path(args: Dict[str, Any]) -> str:
 
     Only an ABSENT path defaults to the working directory. An empty or
     non-string path is a request error (`missing-path`, the web
-    transport's code for the same request): the truthiness default this
-    replaces turned `""`, `0` and `[]` into a silent audit of the
-    server's own cwd — a confident answer to a question nobody asked.
+    transport's code for the same request) — the ONE definition is
+    `options.check_repo_path`.
     """
     path = args.get("path")
     if path is None:
         return "."
-    if not isinstance(path, str) or not path:
-        raise OptionError("missing-path", "path must be a non-empty string")
-    return path
+    return check_repo_path(path)
 
 
 def _audit_report(args: Dict[str, Any]) -> Tuple[Optional[str], Optional[str]]:

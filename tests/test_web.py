@@ -18,7 +18,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from examples.make_fixtures import build_agent_heavy, build_mixed  # noqa: E402
-from ghostauthor.web import handle_audit, handle_coverage  # noqa: E402
+from ghostauthor.web import (handle_audit, handle_coverage,  # noqa: E402
+                             handle_evidence)
 
 MIXED_BASE_TS = 1767225600  # matches make_fixtures.BASE_TS
 
@@ -258,6 +259,11 @@ class WebCoverageAPITests(unittest.TestCase):
                                           "roster_dir": "b"})[0], 400)
         self.assertEqual(handle_coverage(
             {"path": str(self.tmp / "nope")})[0], 404)
+        # a non-string path is a request error, never str()-coerced into an
+        # audit of something the request did not name (same code as MCP)
+        self.assertEqual(handle_coverage({"path": 123})[0], 400)
+        self.assertEqual(handle_evidence({"path": 123})[0], 400)
+        self.assertEqual(handle_coverage({"path": ""})[0], 400)
         # a window that excludes everything is a request-level 400, like
         # the CLI's exit 2 — never an empty report
         self.assertEqual(handle_coverage({"path": str(self.mixed),
